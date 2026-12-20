@@ -18,8 +18,8 @@ from inmet_weather_pipeline.exceptions import (
     InvalidInmetFilenameError,
     NoInmetFilesFoundError,
 )
-from inmet_weather_pipeline.utils.data_paths import DataPaths
-from inmet_weather_pipeline.models import InmetFileRecord
+from inmet_weather_pipeline.config import DataPaths
+from inmet_weather_pipeline.contracts.records import InmetFileRecord
 
 
 logger = logging.getLogger(__name__)

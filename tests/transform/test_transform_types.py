@@ -9,14 +9,14 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from inmet_weather_pipeline.etl.transform import InmetTransformer
-from inmet_weather_pipeline.models import (
+from inmet_weather_pipeline.transform.transformer import InmetTransformer
+from inmet_weather_pipeline.contracts.records import (
     InmetFileRecord,
     StationMetadata,
     TransformedFile,
 )
 
-TRANSFORM_LOGGER = "inmet_weather_pipeline.etl.transform"
+TRANSFORM_LOGGER = "inmet_weather_pipeline.transform.transformer"
 
 # Esquema de saída escrito à mão, independente de OUTPUT_SCHEMA e SOURCE_LABELS.
 FIRST_COLUMNS = ["station_code", "observed_at"]

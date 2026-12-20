@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-import inmet_weather_pipeline.etl.extract as extract_module
+import inmet_weather_pipeline.extract.extractor as extract_module
 from inmet_weather_pipeline.exceptions import (
     InvalidInmetCsvStructureError,
     InvalidInmetFilenameError,

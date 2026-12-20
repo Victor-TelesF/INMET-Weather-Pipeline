@@ -1,4 +1,4 @@
-"""Contratos de dados entre as camadas do pipeline e esquema de saída da Transform."""
+"""Registros que trafegam entre as camadas do pipeline."""
 
 from dataclasses import dataclass
 from datetime import date
@@ -6,7 +6,6 @@ from pathlib import Path
 
 import polars as pl
 
-from .utils.column_names import Col
 
 @dataclass(slots=True)
 class InmetFileRecord:
@@ -83,28 +82,3 @@ class TransformedFile:
     path: Path
     metadata: StationMetadata
     data: pl.DataFrame
-
-
-# Nomes e tipos das colunas de saída da Transform: contrato com o Parquet e o Load.
-# ``station_code`` e ``observed_at`` formam a chave natural da observação.
-OUTPUT_SCHEMA = pl.Schema({
-    "station_code": pl.String,
-    "observed_at": pl.Datetime(time_zone="UTC"),
-    Col.dew_point_max: pl.Float32,
-    Col.dew_point_min: pl.Float32,
-    Col.dew_point: pl.Float32,
-    Col.humidity_max: pl.Int16,
-    Col.humidity_min: pl.Int16,
-    Col.humidity: pl.Int16,
-    Col.precip: pl.Float32,
-    Col.pressure_max: pl.Float32,
-    Col.pressure_min: pl.Float32,
-    Col.pressure: pl.Float32,
-    Col.radiation: pl.Float32,
-    Col.temp_max: pl.Float32,
-    Col.temp_min: pl.Float32,
-    Col.temp: pl.Float32,
-    Col.wind_dir: pl.Int16,
-    Col.wind_speed: pl.Float32,
-    Col.wind_gust: pl.Float32,
-})

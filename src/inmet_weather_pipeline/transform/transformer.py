@@ -7,14 +7,14 @@ from datetime import date, datetime
 
 import polars as pl
 
-from ..exceptions import InvalidInmetSchemaError
-from ..models import (
-    OUTPUT_SCHEMA,
+from inmet_weather_pipeline.contracts.columns import SOURCE_LABELS, Col
+from inmet_weather_pipeline.contracts.records import (
     InmetFileRecord,
     StationMetadata,
     TransformedFile,
 )
-from ..utils.column_names import SOURCE_LABELS, Col
+from inmet_weather_pipeline.contracts.schema import OUTPUT_SCHEMA
+from inmet_weather_pipeline.exceptions import InvalidInmetSchemaError
 
 
 logger = logging.getLogger(__name__)

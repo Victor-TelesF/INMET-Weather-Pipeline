@@ -9,7 +9,7 @@ from inmet_weather_pipeline.exceptions import (
     InvalidInmetCsvStructureError,
     NoInmetFilesFoundError,
 )
-from inmet_weather_pipeline.models import InmetFileRecord
+from inmet_weather_pipeline.contracts.records import InmetFileRecord
 
 
 def test_metadata_preserves_all_eight_fields_as_strings(

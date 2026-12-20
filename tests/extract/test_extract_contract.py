@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-import inmet_weather_pipeline.etl.extract as extract_module
+import inmet_weather_pipeline.extract.extractor as extract_module
 from inmet_weather_pipeline.exceptions import (
     EmptyInmetFileError,
     InvalidInmetCsvStructureError,
@@ -16,7 +16,7 @@ from inmet_weather_pipeline.exceptions import (
     InvalidInmetFilenameError,
     InmetYearMismatchError,
 )
-from inmet_weather_pipeline.models import InmetFileRecord
+from inmet_weather_pipeline.contracts.records import InmetFileRecord
 
 
 @pytest.mark.parametrize("station_name", ["SAO PAULO - MIRANTE", "SAO_PAULO_MIRANTE", "SÃO PAULO"])
