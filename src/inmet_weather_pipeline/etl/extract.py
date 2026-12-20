@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
-from climatelab.exceptions import (
+from inmet_weather_pipeline.exceptions import (
     EmptyInmetFileError,
     InmetYearMismatchError,
     InvalidInmetCsvStructureError,
@@ -14,8 +14,8 @@ from climatelab.exceptions import (
     InvalidInmetFilenameError,
     NoInmetFilesFoundError,
 )
-from climatelab.utils.data_paths import DataPaths
-from climatelab.models import InmetFileRecord
+from inmet_weather_pipeline.utils.data_paths import DataPaths
+from inmet_weather_pipeline.models import InmetFileRecord
 
 
 logger = logging.getLogger(__name__)

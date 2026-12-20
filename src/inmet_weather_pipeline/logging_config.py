@@ -10,7 +10,7 @@ def configure_logging(
 ) -> None:
     """Configura o logging da aplicação em arquivo e, opcionalmente, no console.
 
-    Grava em ``logs/climatelab.log``, relativo ao diretório de trabalho, com
+    Grava em ``logs/inmet_weather_pipeline.log``, relativo ao diretório de trabalho, com
     rotação a cada 5 MiB e até 3 arquivos antigos. A pasta ``logs`` é criada
     se não existir.
 
@@ -26,7 +26,7 @@ def configure_logging(
 
     handlers: list[logging.Handler] = [
         RotatingFileHandler(
-            log_dir / "climatelab.log",
+            log_dir / "inmet_weather_pipeline.log",
             maxBytes=5 * 1024 * 1024,
             backupCount=3,
             encoding="utf-8",

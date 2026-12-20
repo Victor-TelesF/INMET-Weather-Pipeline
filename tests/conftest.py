@@ -4,8 +4,8 @@ import csv
 
 import pytest
 
-import climatelab.etl.extract as extract_module
-from climatelab.utils.data_paths import DataPaths
+import inmet_weather_pipeline.etl.extract as extract_module
+from inmet_weather_pipeline.utils.data_paths import DataPaths
 
 
 @pytest.fixture

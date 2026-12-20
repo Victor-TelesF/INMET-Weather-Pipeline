@@ -2,7 +2,7 @@
 
 import pytest
 
-from climatelab.models import InmetFileRecord
+from inmet_weather_pipeline.models import InmetFileRecord
 
 
 @pytest.mark.parametrize(

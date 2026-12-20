@@ -2,7 +2,7 @@
 
 import pytest
 
-from climatelab.utils.data_paths import DataPaths
+from inmet_weather_pipeline.utils.data_paths import DataPaths
 
 
 def test_finds_csv_extensions_case_insensitively(inmet_root, write_inmet):

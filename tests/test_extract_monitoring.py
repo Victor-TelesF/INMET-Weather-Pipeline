@@ -12,8 +12,8 @@ import re
 
 import pytest
 
-import climatelab.etl.extract as extract_module
-from climatelab.exceptions import (
+import inmet_weather_pipeline.etl.extract as extract_module
+from inmet_weather_pipeline.exceptions import (
     InvalidInmetCsvStructureError,
     InvalidInmetFilenameError,
 )
