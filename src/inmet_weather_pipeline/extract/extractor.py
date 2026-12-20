@@ -20,6 +20,7 @@ from inmet_weather_pipeline.exceptions import (
 )
 from inmet_weather_pipeline.config import DataPaths
 from inmet_weather_pipeline.contracts.records import InmetFileRecord
+from inmet_weather_pipeline.extract.discovery import find_csv_paths
 
 
 logger = logging.getLogger(__name__)
@@ -48,9 +49,8 @@ class InmetExtractor:
             FileNotFoundError: Se a pasta do ano não existir.
             NotADirectoryError: Se o caminho do ano não for uma pasta.
         """
-        self._data_paths = DataPaths()
         self._year = year
-        self._paths = self._data_paths.csv_paths(year)
+        self._paths = find_csv_paths(DataPaths().inmet, year)
 
 
     def _validate_filename(self, file: Path) -> str:

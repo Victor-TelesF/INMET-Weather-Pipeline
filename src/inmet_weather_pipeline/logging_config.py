@@ -2,7 +2,8 @@
 
 import logging
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
+
+from inmet_weather_pipeline.config import DataPaths
 
 
 def configure_logging(
@@ -12,9 +13,9 @@ def configure_logging(
 ) -> None:
     """Configura o logging da aplicação em arquivo e, opcionalmente, no console.
 
-    Grava em ``logs/inmet_weather_pipeline.log``, relativo ao diretório de trabalho, com
-    rotação a cada 5 MiB e até 3 arquivos antigos. A pasta ``logs`` é criada
-    se não existir.
+    Grava em ``inmet_weather_pipeline.log`` na pasta ``DataPaths.logs``
+    (``logs/``, relativa ao diretório de trabalho), com rotação a cada 5 MiB
+    e até 3 arquivos antigos. A pasta é criada se não existir.
 
     Args:
         level: Nível mínimo dos registros emitidos.
@@ -23,7 +24,7 @@ def configure_logging(
             logger raiz já possui handlers.
         console: Se verdadeiro, replica os registros no stderr.
     """
-    log_dir = Path("logs")
+    log_dir = DataPaths().logs
     log_dir.mkdir(parents=True, exist_ok=True)
 
     handlers: list[logging.Handler] = [
