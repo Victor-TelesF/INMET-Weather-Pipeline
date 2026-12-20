@@ -46,8 +46,8 @@ uv sync --locked
 3. Abra o interpretador com `uv run --locked python`:
 
 ```python
-from inmet_weather_pipeline.etl.extract import InmetExtractor
-from inmet_weather_pipeline.etl.transform import InmetTransformer
+from inmet_weather_pipeline.extract.extractor import InmetExtractor
+from inmet_weather_pipeline.transform.transformer import InmetTransformer
 from inmet_weather_pipeline.logging_config import configure_logging
 
 configure_logging()  # avisos e resumo em logs/inmet_weather_pipeline.log
@@ -62,7 +62,7 @@ As duas etapas funcionam sob demanda: um arquivo é lido e transformado por vez,
 
 ## Extract v1
 
-O construtor de `InmetExtractor` descobre os CSVs da pasta anual (`DataPaths.csv_paths`, ordenados por caminho). `iter_file_records()` abre um arquivo por vez, conforme o consumo, e entrega um `InmetFileRecord` por CSV aceito. Para incluir CSVs adicionados depois, crie uma nova instância.
+O construtor de `InmetExtractor` descobre os CSVs da pasta anual (`find_csv_paths`, em `extract/discovery.py`, ordenados por caminho). `iter_file_records()` abre um arquivo por vez, conforme o consumo, e entrega um `InmetFileRecord` por CSV aceito. Para incluir CSVs adicionados depois, crie uma nova instância.
 
 | Campo de `InmetFileRecord` | Tipo | Conteúdo |
 | --- | --- | --- |
@@ -86,7 +86,7 @@ O construtor de `InmetExtractor` descobre os CSVs da pasta anual (`DataPaths.csv
 | Situação | Comportamento |
 | --- | --- |
 | Pasta anual ausente ou que é um arquivo | O construtor lança `FileNotFoundError` ou `NotADirectoryError`. |
-| Pasta sem CSVs | `csv_paths` devolve lista vazia. O primeiro avanço do iterador lança `NoInmetFilesFoundError`. |
+| Pasta sem CSVs | `find_csv_paths` devolve lista vazia. O primeiro avanço do iterador lança `NoInmetFilesFoundError`. |
 | Nome inválido, data inválida ou invertida, ano final diferente do solicitado | Aviso no log e segue para o próximo arquivo. |
 | CSV vazio, sem metadados completos, sem cabeçalho ou sem observações | Aviso com `EmptyInmetFileError` e segue. |
 | Sintaxe CSV inválida, cabeçalho desconhecido ou com largura incorreta, observação com largura diferente | Aviso com `InvalidInmetCsvStructureError` e segue. |
@@ -117,7 +117,7 @@ Quando há rejeições, o resumo acrescenta a contagem por tipo de exceção (`I
 | `file_id` | `str` | Copiado do `InmetFileRecord`. |
 | `path` | `Path` | CSV de origem. |
 | `metadata` | `StationMetadata` | Metadados tipados da estação. |
-| `data` | `pl.DataFrame` | Observações no esquema `OUTPUT_SCHEMA` (`models.py`). |
+| `data` | `pl.DataFrame` | Observações no esquema `OUTPUT_SCHEMA` (`contracts/schema.py`). |
 
 ### Observações
 
@@ -177,13 +177,13 @@ A suíte cobre a Extract v1, o monitoramento do Extract, a Transform e a descobe
 
 | Arquivo | Foco |
 | --- | --- |
-| `test_data_paths.py` | Seleção do ano, extensões, ordem, pasta vazia, ausente ou inválida. |
-| `test_extract_inmet.py` | Campos do registro, ordem, acentos, vazios, zeros, sentinelas e leitura sob demanda. |
-| `test_extract_inmet_errors.py` | Erros de estrutura, avisos, continuidade do lote e duplicatas de estação/ano. |
-| `test_extract_inmet_contract.py` | Nomes e datas, causa do erro de sintaxe, falhas de abertura e erro inesperado. |
-| `test_extract_monitoring.py` | Resumo da execução, duplicatas e conferência do código da estação. |
-| `test_historical_profiles.py` | Perfis sintéticos de 2000, 2010 e 2024. |
-| `test_transform_inmet.py` | Esquema de saída nos dois perfis, nulos, decimais, arredondamento, falhas de conversão, cabeçalhos fora da spec, metadados e leitura sob demanda. |
+| `extract/test_extract_discovery.py` | Seleção do ano, extensões, ordem, pasta vazia, ausente ou inválida. |
+| `extract/test_extract_reading.py` | Campos do registro, ordem, acentos, vazios, zeros, sentinelas e leitura sob demanda. |
+| `extract/test_extract_errors.py` | Erros de estrutura, avisos, continuidade do lote e duplicatas de estação/ano. |
+| `extract/test_extract_contract.py` | Nomes e datas, causa do erro de sintaxe, falhas de abertura e erro inesperado. |
+| `extract/test_extract_monitoring.py` | Resumo da execução, duplicatas e conferência do código da estação. |
+| `extract/test_extract_profiles.py` | Perfis sintéticos de 2000, 2010 e 2024. |
+| `transform/test_transform_types.py` | Esquema de saída nos dois perfis, nulos, decimais, arredondamento, falhas de conversão, cabeçalhos fora da spec, metadados e leitura sob demanda. |
 
 ## Decisões em aberto
 
@@ -205,16 +205,23 @@ inmet_weather_pipeline/
 ├── notebooks/                  # Notebooks históricos (grupo `notebooks` do uv)
 ├── outputs/                    # Figuras e tabelas auxiliares
 ├── src/inmet_weather_pipeline/
-│   ├── etl/
-│   │   ├── extract.py          # InmetExtractor
-│   │   └── transform.py        # InmetTransformer
+│   ├── config.py               # DataPaths: caminhos de dados e de logs
 │   ├── exceptions.py           # Exceções de domínio
 │   ├── logging_config.py       # configure_logging
-│   ├── models.py               # InmetFileRecord, StationMetadata, TransformedFile, OUTPUT_SCHEMA
-│   └── utils/
-│       ├── column_names.py     # Col e SOURCE_LABELS
-│       └── data_paths.py       # DataPaths
-├── tests/                      # Suíte pytest
+│   ├── contracts/              # Contratos entre as etapas
+│   │   ├── columns.py          # Col e SOURCE_LABELS
+│   │   ├── records.py          # InmetFileRecord, StationMetadata, TransformedFile
+│   │   └── schema.py           # OUTPUT_SCHEMA
+│   ├── extract/
+│   │   ├── discovery.py        # find_csv_paths
+│   │   └── extractor.py        # InmetExtractor
+│   └── transform/
+│       ├── transformer.py      # InmetTransformer
+│       └── parquet_writer.py   # ParquetWriter (esboço, sem implementação)
+├── tests/                      # Suíte pytest, espelhando o src
+│   ├── conftest.py             # Fixtures de CSVs sintéticos
+│   ├── extract/
+│   └── transform/
 ├── pyproject.toml              # Dependências e configuração
 └── uv.lock                     # Versões travadas das dependências
 ```

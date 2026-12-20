@@ -31,12 +31,13 @@ já estejam implementadas.
 | --- | --- |
 | `README.md` | Documentação do projeto: pipeline e estado das etapas, uso, contratos da Extract v1 e da Transform, resumo da suíte, decisões em aberto e estrutura. Pode estar desatualizado em relação ao código. |
 | `PLANNING.md` | Documento de trabalho do autor, não rastreado pelo git: plano do pipeline, contratos por método da Transform, decisões confirmadas e pendentes. Mantenha-o em dia quando o autor decidir algo; pode divergir do código. |
-| `src/inmet_weather_pipeline/etl/` | Camadas do pipeline: extração (`InmetExtractor`, em `extract.py`) e transformação de tipos e esquema (`InmetTransformer`, em `transform.py`). Qualidade, Parquet e carga ainda não existem. |
-| `src/inmet_weather_pipeline/utils/` | Apoio: descoberta de arquivos (`DataPaths`) e colunas (`Col` e `SOURCE_LABELS`, em `column_names.py`). |
-| `src/inmet_weather_pipeline/models.py` | Contratos de dados entre camadas (`InmetFileRecord`, `StationMetadata`, `TransformedFile`) e esquema de saída da Transform (`OUTPUT_SCHEMA`). |
+| `src/inmet_weather_pipeline/extract/` | Etapa Extract: descoberta dos CSVs do ano (`find_csv_paths`, em `discovery.py`) e leitura e validação estrutural (`InmetExtractor`, em `extractor.py`). |
+| `src/inmet_weather_pipeline/transform/` | Etapa Transform: tipos e esquema (`InmetTransformer`, em `transformer.py`) e gravação em Parquet (`ParquetWriter`, em `parquet_writer.py`, só esboço sem implementação). Qualidade e carga ainda não existem. |
+| `src/inmet_weather_pipeline/contracts/` | Contratos de dados entre as etapas: colunas (`Col` e `SOURCE_LABELS`, em `columns.py`), registros (`InmetFileRecord`, `StationMetadata`, `TransformedFile`, em `records.py`) e esquema de saída da Transform (`OUTPUT_SCHEMA`, em `schema.py`). |
+| `src/inmet_weather_pipeline/config.py` | Caminhos de dados e de logs (`DataPaths`), relativos à raiz do repositório. |
 | `src/inmet_weather_pipeline/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
 | `src/inmet_weather_pipeline/logging_config.py` | Configuração de logging (`configure_logging`). |
-| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos e diretórios temporários; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. Os demais arquivos cobrem descoberta, funcionalidade, erros, contratos, monitoramento e perfis históricos do Extract, e a Transform (`test_transform_inmet.py`). |
+| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos e diretórios temporários; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
 | `notebooks/` | Notebooks históricos. Não reexecute nem regrave sem necessidade autorizada. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
 | `data/processed/`, `outputs/` | Destinos de dados e resultados; não regenere durante auditoria. |
@@ -174,8 +175,8 @@ Prefira o ambiente existente e não atualize dependências para contornar falhas
 
 ```bash
 # Ambiente existente no Linux/WSL; evita bytecode e cache do pytest na auditoria.
-.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_extract_inmet.py tests/test_extract_inmet_errors.py
-.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_transform_inmet.py
+.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/extract
+.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/transform
 .venv/bin/python -B -m pytest -q -p no:cacheprovider
 
 # Alternativa com o ambiente já sincronizado pelo uv.

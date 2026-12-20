@@ -14,7 +14,6 @@ data/**
 outputs/**
 !outputs/**/
 !outputs/**/.gitkeep
-sql/
 
 # Jupyter e caches
 .ipynb_checkpoints/
@@ -29,5 +28,6 @@ sql/
 # Configurações privadas e sistema
 .env
 .env.*
+.aws/
 .DS_Store
 Thumbs.db
