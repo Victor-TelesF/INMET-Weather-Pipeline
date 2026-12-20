@@ -1,4 +1,4 @@
-# 🌦️ ClimateLab
+# 🌦️ inmet_weather_pipeline
 
 [![Python 3.14](https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![uv](https://img.shields.io/badge/uv-Astral-blueviolet?style=for-the-badge&logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
@@ -43,7 +43,7 @@ uv sync --locked
 3. Abra o interpretador com `uv run --locked python`:
 
 ```python
-from climatelab.etl.extract import InmetExtractor
+from inmet_weather_pipeline.etl.extract import InmetExtractor
 
 extrator = InmetExtractor(year=2024)
 
@@ -51,7 +51,7 @@ for registro in extrator.iter_file_records():
     print(registro.file_id, registro.path.name, len(registro.rows))
 ```
 
-Os arquivos rejeitados geram um aviso no log. Para gravá-los em `logs/climatelab.log`, chame `configure_logging()` de `climatelab.logging_config` antes da leitura.
+Os arquivos rejeitados geram um aviso no log. Para gravá-los em `logs/inmet_weather_pipeline.log`, chame `configure_logging()` de `inmet_weather_pipeline.logging_config` antes da leitura.
 
 ## Extract v1
 
@@ -162,13 +162,13 @@ O pipeline roda **localmente**: só o PostgreSQL usa Docker (Compose), e o resta
 ## Estrutura
 
 ```text
-ClimateLab/
+inmet_weather_pipeline/
 ├── data/raw/inmet/<ano>/       # CSVs originais do INMET (imutáveis)
 ├── data/processed/             # Destino previsto dos Parquets gravados no fim da Transform
-├── logs/                       # climatelab.log, criado por configure_logging
+├── logs/                       # inmet_weather_pipeline.log, criado por configure_logging
 ├── notebooks/                  # Notebooks históricos (grupo `notebooks` do uv)
 ├── outputs/                    # Figuras e tabelas auxiliares
-├── src/climatelab/
+├── src/inmet_weather_pipeline/
 │   ├── etl/
 │   │   ├── extract.py          # InmetExtractor
 │   │   └── transform.py        # InmetTransformer (rascunho) e InmetTransformerV2 (esqueleto)

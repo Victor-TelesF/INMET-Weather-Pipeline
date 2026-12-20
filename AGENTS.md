@@ -1,8 +1,8 @@
-# ClimateLab — orientações ao agente
+# inmet_weather_pipeline — orientações ao agente
 
 ## Objetivo e limites
 
-O ClimateLab é um projeto de engenharia de dados meteorológicos do INMET.
+O inmet_weather_pipeline é um projeto de engenharia de dados meteorológicos do INMET.
 Ajude o autor a entender e revisar cada camada após sua implementação. Preserve
 a autoria: diagnostique, explique e proponha o próximo passo; só implemente uma
 solução quando houver pedido explícito para isso.
@@ -30,11 +30,11 @@ já estejam implementadas.
 | Caminho | Papel |
 | --- | --- |
 | `README.md` | Única documentação do projeto: pipeline e estado das etapas, uso, contrato da Extract v1, resumo da suíte, decisões em aberto e estrutura. Pode estar desatualizado em relação ao código. |
-| `src/climatelab/etl/` | Camadas do pipeline. Hoje, só a extração INMET (`InmetExtractor`, em `extract.py`). |
-| `src/climatelab/utils/` | Apoio: descoberta de arquivos (`DataPaths`) e rótulos de colunas (`Col`, em `column_names.py`). |
-| `src/climatelab/models.py` | Contratos de dados entre camadas (`InmetFileRecord`). |
-| `src/climatelab/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
-| `src/climatelab/logging_config.py` | Configuração de logging (`configure_logging`). |
+| `src/inmet_weather_pipeline/etl/` | Camadas do pipeline. Hoje, só a extração INMET (`InmetExtractor`, em `extract.py`). |
+| `src/inmet_weather_pipeline/utils/` | Apoio: descoberta de arquivos (`DataPaths`) e rótulos de colunas (`Col`, em `column_names.py`). |
+| `src/inmet_weather_pipeline/models.py` | Contratos de dados entre camadas (`InmetFileRecord`). |
+| `src/inmet_weather_pipeline/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
+| `src/inmet_weather_pipeline/logging_config.py` | Configuração de logging (`configure_logging`). |
 | `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos e diretórios temporários; os demais arquivos cobrem descoberta, funcionalidade, erros, contratos e perfis históricos do CSV. |
 | `notebooks/` | Notebooks históricos. Não reexecute nem regrave sem necessidade autorizada. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
