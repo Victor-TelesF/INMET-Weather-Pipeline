@@ -203,7 +203,6 @@ inmet_weather_pipeline/
 ├── data/processed/             # Destino previsto dos Parquets gravados no fim da Transform
 ├── logs/                       # inmet_weather_pipeline.log, criado por configure_logging
 ├── notebooks/                  # Notebooks históricos (grupo `notebooks` do uv)
-├── outputs/                    # Figuras e tabelas auxiliares
 ├── src/inmet_weather_pipeline/
 │   ├── config.py               # DataPaths: caminhos de dados e de logs
 │   ├── exceptions.py           # Exceções de domínio

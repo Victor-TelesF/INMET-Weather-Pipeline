@@ -7,13 +7,10 @@ build/
 dist/
 .uv-cache/
 
-# Dados originais, intermediários e resultados ficam locais
+# Dados originais e intermediários ficam locais
 data/**
 !data/**/
 !data/**/.gitkeep
-outputs/**
-!outputs/**/
-!outputs/**/.gitkeep
 
 # Jupyter e caches
 .ipynb_checkpoints/

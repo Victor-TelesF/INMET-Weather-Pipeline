@@ -40,7 +40,7 @@ já estejam implementadas.
 | `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos e diretórios temporários; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
 | `notebooks/` | Notebooks históricos. Não reexecute nem regrave sem necessidade autorizada. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
-| `data/processed/`, `outputs/` | Destinos de dados e resultados; não regenere durante auditoria. |
+| `data/processed/` | Destino dos dados processados; não regenere durante auditoria. |
 | `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
 
 Convenção de idioma: identificadores e nomes de arquivos em inglês; mensagens,
