@@ -1,6 +1,12 @@
+"""Contratos de dados entre as camadas do pipeline e esquema de saída da Transform."""
+
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
-from polars import DataFrame
+
+import polars as pl
+
+from .utils.column_names import Col
 
 @dataclass(slots=True)
 class InmetFileRecord:
@@ -31,8 +37,74 @@ class InmetFileRecord:
     
 
 @dataclass(slots=True)
+class StationMetadata:
+    """Metadados tipados da estação, um registro por arquivo.
+
+    A mesma estação aparece uma vez por arquivo (código + ano), sem
+    deduplicação: coordenadas, altitude e nome mudam entre os anos. Um campo
+    numérico ou de data que não converte fica ``None`` e é registrado no log
+    pela Transform, sem rejeitar o arquivo.
+
+    Attributes:
+        station_code: Código da estação tirado do ``file_id``, como ``"A001"``.
+            É o mesmo valor da coluna ``station_code`` das observações.
+        region: Sigla da região (linha 1), como ``"CO"``.
+        uf: Sigla da unidade federativa (linha 2), como ``"DF"``.
+        name: Nome da estação (linha 3), como ``"BRASILIA"``.
+        latitude: Latitude em graus decimais (linha 5).
+        longitude: Longitude em graus decimais (linha 6).
+        altitude: Altitude em metros (linha 7).
+        founded_on: Data de fundação (linha 8).
+    """
+
+    station_code: str
+    region: str
+    uf: str
+    name: str
+    latitude: float | None
+    longitude: float | None
+    altitude: float | None
+    founded_on: date | None
+
+
+@dataclass(slots=True)
 class TransformedFile:
+    """Resultado da Transform de um CSV aceito.
+
+    Attributes:
+        file_id: Identificador copiado do ``InmetFileRecord``, como
+            ``"A001_2024"``.
+        path: Caminho do CSV de origem.
+        metadata: Metadados tipados da estação.
+        data: Observações tipadas, no esquema de ``OUTPUT_SCHEMA``.
+    """
+
     file_id: str
     path: Path
-    metadata: list[list[str]]
-    data: DataFrame
+    metadata: StationMetadata
+    data: pl.DataFrame
+
+
+# Nomes e tipos das colunas de saída da Transform: contrato com o Parquet e o Load.
+# ``station_code`` e ``observed_at`` formam a chave natural da observação.
+OUTPUT_SCHEMA = pl.Schema({
+    "station_code": pl.String,
+    "observed_at": pl.Datetime(time_zone="UTC"),
+    Col.dew_point_max: pl.Float32,
+    Col.dew_point_min: pl.Float32,
+    Col.dew_point: pl.Float32,
+    Col.humidity_max: pl.Int16,
+    Col.humidity_min: pl.Int16,
+    Col.humidity: pl.Int16,
+    Col.precip: pl.Float32,
+    Col.pressure_max: pl.Float32,
+    Col.pressure_min: pl.Float32,
+    Col.pressure: pl.Float32,
+    Col.radiation: pl.Float32,
+    Col.temp_max: pl.Float32,
+    Col.temp_min: pl.Float32,
+    Col.temp: pl.Float32,
+    Col.wind_dir: pl.Int16,
+    Col.wind_speed: pl.Float32,
+    Col.wind_gust: pl.Float32,
+})
