@@ -1,5 +1,8 @@
+"""Exceções de domínio do pipeline do INMET, usadas pela extração e pela transformação."""
+
+
 class InmetError(Exception):
-    """Base das exceções de domínio da extração do INMET."""
+    """Base das exceções de domínio do pipeline do INMET."""
 
 
 class InvalidInmetFilenameError(InmetError):
@@ -7,9 +10,12 @@ class InvalidInmetFilenameError(InmetError):
 
 
 class InvalidInmetSchemaError(InmetError):
-    """Esquema do CSV inválido.
+    """Cabeçalho das observações fora da spec da Transform.
 
-    Declarada, mas ainda não lançada pela extração atual.
+    Lançada pela Transform quando falta ou sobra coluna em relação a ``Col``,
+    quando o último rótulo não é vazio, quando há rótulos repetidos ou quando
+    dois rótulos apontam para a mesma coluna. O arquivo é pulado com aviso e o
+    lote segue.
     """
 
 
@@ -17,11 +23,20 @@ class InmetYearMismatchError(InmetError):
     """O ano final do nome do arquivo difere do ano solicitado."""
 
 
+class InmetStationCodeMismatchError(InmetError):
+    """O código da estação no nome do arquivo difere do ``CODIGO (WMO)``.
+
+    Lançada pela extração ao comparar o nome do arquivo com a quarta linha de
+    metadados. O arquivo é rejeitado com aviso e o lote segue.
+    """
+
+
 class DuplicateInmetStationYearError(InmetError):
     """Mais de um arquivo para a mesma estação e ano.
 
-    Declarada, mas ainda não lançada: a extração atual mantém os dois
-    registros com o mesmo ``file_id``.
+    Declarada, mas não lançada: a duplicata não é erro. A extração mantém os
+    dois registros com o mesmo ``file_id``, registra um aviso e conta a
+    duplicata no resumo da execução.
     """
 
 

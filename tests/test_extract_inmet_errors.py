@@ -255,7 +255,8 @@ def test_batch_rejects_filename_year_different_from_requested_year(
 def test_batch_preserves_distinct_files_with_same_station_year(
     extractor_factory, write_inmet, observation_rows, batch_log,
 ):
-    # O identificador não é uma chave de deduplicação na camada Extract.
+    # O identificador não é uma chave de deduplicação na camada Extract: os dois
+    # arquivos são mantidos, e a duplicata só gera um aviso (decisão E5).
     first = write_inmet(
         station="A001", name="INMET_SE_SP_A001_TEST_01-01-2024_A_30-06-2024.CSV"
     )
@@ -270,7 +271,10 @@ def test_batch_preserves_distinct_files_with_same_station_year(
     ]
     assert results[0].rows == observation_rows
     assert results[1].rows == [["2024/07/01", *observation_rows[1][1:]]]
-    assert not [r for r in batch_log.records if r.levelno >= logging.WARNING], batch_log.text
+    problems = [r.getMessage() for r in batch_log.records if r.levelno >= logging.WARNING]
+    assert len(problems) == 1, batch_log.text
+    assert first.name in problems[0] and other.name in problems[0]
+    assert unrelated.name not in problems[0]
 
 
 def test_batch_logs_debug_for_each_accepted_file_only(
