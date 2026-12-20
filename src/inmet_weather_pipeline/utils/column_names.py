@@ -1,20 +1,26 @@
+"""Nomes canônicos das colunas de observação e rótulos originais do INMET."""
+
 from enum import StrEnum
 
 
 class Col(StrEnum):
-    """Rótulos de colunas do perfil de 2024 dos CSVs do INMET.
+    """Nomes canônicos das colunas de observação do INMET.
 
-    Cada membro guarda o texto original do rótulo, com acentuação, caixa e
-    unidade, como aparece no cabeçalho do arquivo. Os valores não são
-    normalizados e variam entre os perfis históricos. Os membros são ``str``
-    e podem ser usados diretamente para selecionar colunas.
+    Cada membro guarda o nome padronizado da coluna, em inglês e snake_case,
+    usado em todo o pipeline depois da padronização da Transform. Os rótulos
+    originais dos CSVs, que variam entre os perfis históricos, ficam em
+    ``SOURCE_LABELS``. Os membros são ``str`` e podem ser usados diretamente
+    para selecionar colunas.
+
+    ``date`` e ``time_utc`` são colunas intermediárias: existem entre a
+    padronização e a conversão de tipos, quando viram ``observed_at``.
 
     Os sufixos ``_max`` e ``_min`` indicam o extremo da hora anterior
     (estações automáticas), e não do dia.
 
     Attributes:
-        date: Rótulo da data da observação.
-        time_utc: Rótulo da hora da observação, em UTC.
+        date: Data da observação.
+        time_utc: Hora da observação, em UTC.
         precip: Precipitação total horária (mm).
         pressure: Pressão atmosférica ao nível da estação (mB).
         pressure_max: Pressão máxima da hora anterior (mB).
@@ -34,22 +40,49 @@ class Col(StrEnum):
         wind_gust: Rajada máxima do vento (m/s).
     """
 
-    date = "Data"
-    time_utc = "Hora UTC"
-    precip = "PRECIPITAÇÃO TOTAL, HORÁRIO (mm)"
-    pressure = "PRESSAO ATMOSFERICA AO NIVEL DA ESTACAO, HORARIA (mB)"
-    pressure_max = "PRESSÃO ATMOSFERICA MAX.NA HORA ANT. (AUT) (mB)"
-    pressure_min = "PRESSÃO ATMOSFERICA MIN. NA HORA ANT. (AUT) (mB)"
-    radiation = "RADIACAO GLOBAL (Kj/m²)"
-    temp = "TEMPERATURA DO AR - BULBO SECO, HORARIA (°C)"
-    temp_max = "TEMPERATURA MÁXIMA NA HORA ANT. (AUT) (°C)"
-    temp_min = "TEMPERATURA MÍNIMA NA HORA ANT. (AUT) (°C)"
-    dew_point = "TEMPERATURA DO PONTO DE ORVALHO (°C)"
-    dew_point_max = "TEMPERATURA ORVALHO MAX. NA HORA ANT. (AUT) (°C)"
-    dew_point_min = "TEMPERATURA ORVALHO MIN. NA HORA ANT. (AUT) (°C)"
-    humidity = "UMIDADE RELATIVA DO AR, HORARIA (%)"
-    humidity_max = "UMIDADE REL. MAX. NA HORA ANT. (AUT) (%)"
-    humidity_min = "UMIDADE REL. MIN. NA HORA ANT. (AUT) (%)"
-    wind_dir = "VENTO, DIREÇÃO HORARIA (gr) (° (gr))"
-    wind_speed = "VENTO, VELOCIDADE HORARIA (m/s)"
-    wind_gust = "VENTO, RAJADA MAXIMA (m/s)"
+    date = "date"
+    time_utc = "time_utc"
+    precip = "precip"
+    pressure = "pressure"
+    pressure_max = "pressure_max"
+    pressure_min = "pressure_min"
+    radiation = "radiation"
+    temp = "temp"
+    temp_max = "temp_max"
+    temp_min = "temp_min"
+    dew_point = "dew_point"
+    dew_point_max = "dew_point_max"
+    dew_point_min = "dew_point_min"
+    humidity = "humidity"
+    humidity_max = "humidity_max"
+    humidity_min = "humidity_min"
+    wind_dir = "wind_dir"
+    wind_speed = "wind_speed"
+    wind_gust = "wind_gust"
+
+
+# Rótulos originais do INMET para cada coluna, em todos os perfis. O texto é o
+# do cabeçalho do CSV, com acentuação, caixa e unidade. Quando há mais de um
+# rótulo, o primeiro é o do perfil de 2020 e 2024 e o segundo o de 2000 a 2015.
+# Usado só na padronização da Transform.
+SOURCE_LABELS: dict[Col, tuple[str, ...]] = {
+    Col.date: ("Data", "DATA (YYYY-MM-DD)"),
+    Col.time_utc: ("Hora UTC", "HORA (UTC)"),
+    Col.precip: ("PRECIPITAÇÃO TOTAL, HORÁRIO (mm)",),
+    Col.pressure: ("PRESSAO ATMOSFERICA AO NIVEL DA ESTACAO, HORARIA (mB)",),
+    Col.pressure_max: ("PRESSÃO ATMOSFERICA MAX.NA HORA ANT. (AUT) (mB)",),
+    Col.pressure_min: ("PRESSÃO ATMOSFERICA MIN. NA HORA ANT. (AUT) (mB)",),
+    Col.radiation: ("RADIACAO GLOBAL (Kj/m²)", "RADIACAO GLOBAL (KJ/m²)"),
+    Col.temp: ("TEMPERATURA DO AR - BULBO SECO, HORARIA (°C)",),
+    Col.temp_max: ("TEMPERATURA MÁXIMA NA HORA ANT. (AUT) (°C)",),
+    Col.temp_min: ("TEMPERATURA MÍNIMA NA HORA ANT. (AUT) (°C)",),
+    Col.dew_point: ("TEMPERATURA DO PONTO DE ORVALHO (°C)",),
+    Col.dew_point_max: ("TEMPERATURA ORVALHO MAX. NA HORA ANT. (AUT) (°C)",),
+    Col.dew_point_min: ("TEMPERATURA ORVALHO MIN. NA HORA ANT. (AUT) (°C)",),
+    Col.humidity: ("UMIDADE RELATIVA DO AR, HORARIA (%)",),
+    Col.humidity_max: ("UMIDADE REL. MAX. NA HORA ANT. (AUT) (%)",),
+    Col.humidity_min: ("UMIDADE REL. MIN. NA HORA ANT. (AUT) (%)",),
+    Col.wind_dir: ("VENTO, DIREÇÃO HORARIA (gr) (° (gr))",),
+    Col.wind_speed: ("VENTO, VELOCIDADE HORARIA (m/s)",),
+    Col.wind_gust: ("VENTO, RAJADA MAXIMA (m/s)",),
+}
