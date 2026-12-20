@@ -29,30 +29,34 @@ já estejam implementadas.
 
 | Caminho | Papel |
 | --- | --- |
-| `README.md` | Única documentação do projeto: pipeline e estado das etapas, uso, contrato da Extract v1, resumo da suíte, decisões em aberto e estrutura. Pode estar desatualizado em relação ao código. |
-| `src/inmet_weather_pipeline/etl/` | Camadas do pipeline. Hoje, só a extração INMET (`InmetExtractor`, em `extract.py`). |
-| `src/inmet_weather_pipeline/utils/` | Apoio: descoberta de arquivos (`DataPaths`) e rótulos de colunas (`Col`, em `column_names.py`). |
-| `src/inmet_weather_pipeline/models.py` | Contratos de dados entre camadas (`InmetFileRecord`). |
+| `README.md` | Documentação do projeto: pipeline e estado das etapas, uso, contratos da Extract v1 e da Transform, resumo da suíte, decisões em aberto e estrutura. Pode estar desatualizado em relação ao código. |
+| `PLANNING.md` | Documento de trabalho do autor, não rastreado pelo git: plano do pipeline, contratos por método da Transform, decisões confirmadas e pendentes. Mantenha-o em dia quando o autor decidir algo; pode divergir do código. |
+| `src/inmet_weather_pipeline/etl/` | Camadas do pipeline: extração (`InmetExtractor`, em `extract.py`) e transformação de tipos e esquema (`InmetTransformer`, em `transform.py`). Qualidade, Parquet e carga ainda não existem. |
+| `src/inmet_weather_pipeline/utils/` | Apoio: descoberta de arquivos (`DataPaths`) e colunas (`Col` e `SOURCE_LABELS`, em `column_names.py`). |
+| `src/inmet_weather_pipeline/models.py` | Contratos de dados entre camadas (`InmetFileRecord`, `StationMetadata`, `TransformedFile`) e esquema de saída da Transform (`OUTPUT_SCHEMA`). |
 | `src/inmet_weather_pipeline/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
 | `src/inmet_weather_pipeline/logging_config.py` | Configuração de logging (`configure_logging`). |
-| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos e diretórios temporários; os demais arquivos cobrem descoberta, funcionalidade, erros, contratos e perfis históricos do CSV. |
+| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos e diretórios temporários; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. Os demais arquivos cobrem descoberta, funcionalidade, erros, contratos, monitoramento e perfis históricos do Extract, e a Transform (`test_transform_inmet.py`). |
 | `notebooks/` | Notebooks históricos. Não reexecute nem regrave sem necessidade autorizada. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
 | `data/processed/`, `outputs/` | Destinos de dados e resultados; não regenere durante auditoria. |
 | `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
 
 Convenção de idioma: identificadores e nomes de arquivos em inglês; mensagens,
-docstrings e textos em português. Os membros de `Col` têm nomes em inglês, mas
-seus valores espelham os rótulos originais do INMET (com acentos e unidades) e
-serão usados na camada Transform.
+docstrings e textos em português. Os membros de `Col` são os nomes canônicos
+das colunas, em inglês e snake_case (o valor é igual ao nome). Os rótulos
+originais do INMET, com acentos e unidades e variando entre os perfis, ficam
+em `SOURCE_LABELS` e só são usados na padronização da Transform.
 
-Não há mais pasta `docs/` nem `tests/README.md`: contratos, decisões em aberto
-e resumo da suíte ficam nas seções do `README.md`. Ao revisar, trate o README
-como mais uma fonte a comparar com testes e código, e registre divergências
-em vez de corrigi-las sem pedido.
+Não há pasta `docs/` nem `tests/README.md`: contratos, decisões em aberto e
+resumo da suíte ficam nas seções do `README.md`, e o plano detalhado da
+Transform fica no `PLANNING.md`. Ao revisar, trate os dois como mais fontes a
+comparar com testes e código, e registre divergências em vez de corrigi-las
+sem pedido.
 
-Transformação, modelagem SQL e carga devem seguir o mesmo fluxo de revisão
-quando forem implementadas. Não crie essas camadas durante uma revisão da extração.
+A Transform de tipos e esquema já existe e segue o mesmo fluxo de revisão.
+Qualidade, Parquet, modelagem SQL e carga também seguirão quando forem
+implementadas. Não crie uma camada nova durante a revisão de outra.
 
 ## Etapa 1 — revisão da camada
 
@@ -96,6 +100,22 @@ Use como checklist de investigação, não como decisões já aprovadas:
   a validação estrutural da interpretação dos valores na transformação.
 - Examine a exceção efetivamente lançada e sua causa; não suponha que exceções
   de domínio declaradas já sejam utilizadas pelos leitores.
+- O resumo INFO da execução só sai ao fim de uma iteração completa; confira
+  contagens de aceitos, rejeitados (por tipo), duplicatas e linhas.
+
+### Pontos de atenção na Transform INMET
+
+- Separe cabeçalho fora da spec (arquivo pulado com `InvalidInmetSchemaError`)
+  de valor que não converte (nulo com `warning`, arquivo mantido). Confira
+  que erros do Polars não escapam e derrubam o lote.
+- Confira os dois perfis históricos: rótulos de data, hora e radiação, e os
+  formatos de `observed_at` e da data de fundação.
+- Diferencie dado ausente (`-9999`, vazio), que vira nulo sem log, de falha
+  de conversão, que vira nulo com log. `0` é medição válida.
+- Confira o esquema de saída contra `OUTPUT_SCHEMA`: nomes, tipos, ordem de
+  `station_code` e `observed_at`, e número de linhas igual ao da entrada.
+- Metadados são lidos pela posição e não são deduplicados; não invente regra
+  de prevalência entre anos da mesma estação.
 
 ## Classificação das falhas
 
@@ -155,6 +175,7 @@ Prefira o ambiente existente e não atualize dependências para contornar falhas
 ```bash
 # Ambiente existente no Linux/WSL; evita bytecode e cache do pytest na auditoria.
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_extract_inmet.py tests/test_extract_inmet_errors.py
+.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_transform_inmet.py
 .venv/bin/python -B -m pytest -q -p no:cacheprovider
 
 # Alternativa com o ambiente já sincronizado pelo uv.
