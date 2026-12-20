@@ -12,7 +12,7 @@ Pipeline de engenharia de dados meteorológicos para as estações automáticas 
 flowchart LR
     raw["📂 CSVs INMET"] --> ext["🐍 Extract v1<br/>(Implementado)"]
     ext --> trf["⚡ Transform<br/>Polars → Parquet"]
-    trf --> load["🦆 Load<br/>DuckDB → staging"]
+    trf --> load["🐍 Load<br/>psycopg 3 + COPY → staging"]
     load --> pg["🐘 PostgreSQL"]
 
     classDef done fill:#065f46,stroke:#10b981,color:#ecfdf5;
@@ -26,7 +26,7 @@ flowchart LR
 | 1. Extract | Implementada (v1) | Descoberta por ano, validação de nome e estrutura, leitura em lote com a biblioteca padrão. |
 | 2. Transform | Planejada | Esquema, tipos, unidades e timestamps, regras de qualidade, quarentena e saída em Parquet (Polars). |
 | 3. Database Design | Planejada | Modelagem SQL, restrições e migrações versionadas. |
-| 4. Load | Planejada | Parquet → staging via DuckDB (extensão `postgres`) e publicação transacional e idempotente. |
+| 4. Load | Planejada | Parquet → staging via psycopg 3 (`COPY`) e publicação transacional e idempotente. |
 | 5. Pipeline Integration | Planejada | Coleta automática dos CSVs, execução ponta a ponta por comando local, configuração centralizada, PostgreSQL em Docker Compose e CI para os testes. |
 | 6. Performance & Observability | Planejada | Tempo, CPU, RAM, I/O, vazão e métricas de qualidade por execução. |
 
@@ -89,9 +89,9 @@ O construtor de `InmetExtractor` descobre os CSVs da pasta anual (`DataPaths.csv
 
 Cada aviso informa arquivo, tipo da exceção e motivo.
 
-## Tipos das colunas (proposta para a Transform)
+## Tipos das colunas (Transform)
 
-Levantamento feito em leitura sobre os 2.153 CSVs de `data/raw/inmet` dos anos 2000, 2005, 2010, 2015, 2020 e 2024. É uma **proposta**, ainda não um contrato aprovado nem implementado. A tipagem vale para as colunas já renomeadas por `padronizar_colunas` (membros de `Col`). Até lá, todas chegam como `String`.
+Levantamento feito em leitura sobre os 2.153 CSVs de `data/raw/inmet` dos anos 2000, 2005, 2010, 2015, 2020 e 2024. Os tipos das observações, o tratamento de falhas e a validação do cabeçalho são **decisões confirmadas, ainda não implementadas**. Os metadados continuam como proposta. A tipagem vale para as colunas já padronizadas com os rótulos de `Col`: os perfis de 2000–2015 trazem rótulos diferentes para data, hora e radiação, que são renomeados antes. Até a implementação, todas as colunas chegam como `String`.
 
 ### Regras comuns às medições
 
@@ -100,22 +100,29 @@ Levantamento feito em leitura sobre os 2.153 CSVs de `data/raw/inmet` dos anos 2
 - **Zero:** `0` é medição válida, não ausência.
 - **Ordem:** sentinelas e vazio → nulo, vírgula → ponto, `cast`.
 - **Largura:** todas as linhas têm 20 campos. O último é vazio e é descartado (`column_19`).
+- **Falha de conversão:** valor preenchido, diferente de `-9999`, que não converte vira nulo e gera um `warning` por arquivo e coluna, com `file_id`, contagem e até 5 exemplos. O arquivo não é rejeitado. `-9999` e vazio não geram log.
+
+### Cabeçalho
+
+Depois de padronizado, o conjunto de colunas precisa ser exatamente o de `Col`. Com coluna faltando ou sobrando, o arquivo é ignorado com aviso (`InvalidInmetSchemaError`) e o lote segue, como na Extract.
 
 ### Observações
 
-| Coluna (`Col`) | Tipo proposto | Faixa observada | Observação |
+| Coluna (`Col`) | Tipo | Faixa observada | Observação |
 | --- | --- | --- | --- |
-| `date` e `time_utc` | `Datetime` UTC (uma coluna) | — | Data `2000-05-09` até 2015 e `2024/01/01` depois. Hora `00:00` até 2015 e `0000 UTC` depois. Exige parsing próprio por formato. |
+| `date` e `time_utc` | `Datetime` UTC, numa única coluna `observed_at` | — | Data `2000-05-09` até 2015 e `2024/01/01` depois. Hora `00:00` até 2015 e `0000 UTC` depois. Exige parsing próprio por formato. O horário já está em UTC: só se marca o fuso, sem converter. |
 | `precip` | Float32 | 0 – 96,8 | 1 casa decimal. |
 | `pressure`, `pressure_max`, `pressure_min` | Float32 | 720 – 1049,9 | 1 casa decimal. |
 | `radiation` | Float32 | 0 – 50 130 | Veja a decisão em aberto sobre escala. |
 | `temp`, `temp_max`, `temp_min` | Float32 | -51,6 – 45,0 | Mínimos muito baixos para o Brasil, a conferir na etapa de qualidade. |
 | `dew_point`, `dew_point_max`, `dew_point_min` | Float32 | -59,1 – 44,9 | Mesma observação. |
-| `humidity`, `humidity_max`, `humidity_min` | Int16 ou Float32 | 3 – 100 | Quase sempre inteiro. Só 2 valores em todo o lote têm decimal. |
-| `wind_dir` | Int16 ou Float32 | 1 – 360 | Mesma situação. 360 é norte e não aparece 0. |
+| `humidity`, `humidity_max`, `humidity_min` | Int16 | 3 – 100 | Quase sempre inteiro. Só 2 valores em todo o lote têm decimal; eles são arredondados com `half_to_even` (`84,5` → 84, `85,5` → 86) antes do `cast`. |
+| `wind_dir` | Int16 | 1 – 360 | Mesma regra de arredondamento. 360 é norte e não aparece 0. |
 | `wind_speed`, `wind_gust` | Float32 | 0 – 29,1 e 0 – 99,7 | 1 casa decimal. |
 
-### Metadados do cabeçalho
+As colunas de saída levam os nomes dos membros de `Col` (`precip`, `temp`, ...), com `observed_at` no lugar de `date` e `time_utc`.
+
+### Metadados do cabeçalho (proposta)
 
 | Campo | Tipo proposto | Observação |
 | --- | --- | --- |
@@ -146,7 +153,7 @@ A suíte cobre a Extract v1 e a descoberta de arquivos. Usa só CSVs sintéticos
 
 - **Formatos de origem:** aceitar ou não 19 campos no cabeçalho, e como validar metadados, rótulos repetidos e o campo final sem nome. Os testes atuais exigem 20 campos.
 - **Transform e Parquet:** esquema das saídas, sentinelas e limites por variável, critérios de quarentena, vínculo com a linha de origem, particionamento e retenção.
-- **Tipos na Transform:** Float32 ou Float64 nas medições. Umidade e direção do vento como inteiro (exige decidir sobre as 2 linhas com decimal) ou decimal. Escala da radiação, que vai a 50 130 nos anos antigos e a 8 208,9 em 2020 e 2024 (a verificar por ano). Regra de século para o ano de 2 dígitos da data de fundação. Tratamento de coluna fora da spec ou de falha de conversão.
+- **Tipos na Transform:** escala da radiação, que vai a 50 130 nos anos antigos e a 8 208,9 em 2020 e 2024 (a verificar por ano). Tipagem dos metadados, incluindo a regra de século para o ano de 2 dígitos da data de fundação. Se rótulo repetido no cabeçalho também conta como cabeçalho fora da spec.
 - **Banco e carga:** chave de uma observação, regra para conflitos, unidade de transação e estratégia de reprocessamento.
 - **Operação:** como coletar e armazenar métricas das execuções.
 
@@ -156,21 +163,27 @@ O pipeline roda **localmente**: só o PostgreSQL usa Docker (Compose), e o resta
 
 ```text
 ClimateLab/
-├── data/raw/inmet/<ano>/   # CSVs originais do INMET (imutáveis)
-├── data/processed/         # Destino previsto das saídas intermediárias
-├── notebooks/              # Notebooks históricos (grupo `notebooks` do uv)
-├── outputs/                # Figuras e tabelas auxiliares
+├── data/raw/inmet/<ano>/       # CSVs originais do INMET (imutáveis)
+├── data/processed/             # Destino previsto dos Parquets gravados no fim da Transform
+├── logs/                       # climatelab.log, criado por configure_logging
+├── notebooks/                  # Notebooks históricos (grupo `notebooks` do uv)
+├── outputs/                    # Figuras e tabelas auxiliares
 ├── src/climatelab/
-│   ├── etl/                # InmetExtractor
-│   ├── exceptions.py       # Exceções de domínio
-│   ├── logging_config.py   # configure_logging
-│   ├── models.py           # InmetFileRecord
-│   └── utils/              # DataPaths, Col
-├── tests/                  # Suíte pytest
-└── pyproject.toml          # Dependências e configuração
+│   ├── etl/
+│   │   ├── extract.py          # InmetExtractor
+│   │   └── transform.py        # InmetTransformer (rascunho) e InmetTransformerV2 (esqueleto)
+│   ├── exceptions.py           # Exceções de domínio
+│   ├── logging_config.py       # configure_logging
+│   ├── models.py               # InmetFileRecord, TransformedFile
+│   └── utils/
+│       ├── column_names.py     # Col
+│       └── data_paths.py       # DataPaths
+├── tests/                      # Suíte pytest
+├── pyproject.toml              # Dependências e configuração
+└── uv.lock                     # Versões travadas das dependências
 ```
 
-Os notebooks são anteriores à API atual e podem não executar. Para abri-los: `uv run --locked --group notebooks jupyter lab`.
+Os notebooks são anteriores à API atual e podem não executar. O `01-inventory` e o `03-transform-exploration` ainda usam pandas e DuckDB, que saíram das dependências. Para abri-los: `uv run --locked --group notebooks jupyter lab`.
 
 ## Fonte dos dados
 
