@@ -1,3 +1,5 @@
+"""Locais de dados do projeto e descoberta dos CSVs do INMET por ano."""
+
 from dataclasses import dataclass
 from pathlib import Path
 
