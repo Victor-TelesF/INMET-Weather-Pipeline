@@ -20,6 +20,7 @@ from inmet_weather_pipeline.exceptions import InvalidInmetSchemaError
 logger = logging.getLogger(__name__)
 
 STATION_CODE = "station_code"
+FILE_ID = "file_id"
 OBSERVED_AT = "observed_at"
 OBSERVED_AT_SOURCES = (Col.date, Col.time_utc)
 
@@ -77,7 +78,7 @@ class InmetTransformer:
                 continue
 
             metadata = self._parse_metadata(record)
-            typed = self._cast_types(raw, metadata.station_code)
+            typed = self._cast_types(raw, metadata.station_code, record.file_id)
             self._log_cast_failures(record, raw, typed)
 
             yield TransformedFile(
@@ -224,26 +225,30 @@ class InmetTransformer:
 
         return metadata
 
-    def _cast_types(self, df: pl.DataFrame, station_code: str) -> pl.DataFrame:
+    def _cast_types(
+        self, df: pl.DataFrame, station_code: str, file_id: str
+    ) -> pl.DataFrame:
         """Monta as colunas de ``OUTPUT_SCHEMA``, na ordem do esquema.
 
-        ``station_code`` é repetido em todas as linhas, ``observed_at`` junta
-        data e hora, e as medições recebem Float32 ou Int16.
+        ``station_code`` e ``file_id`` são repetidos em todas as linhas,
+        ``observed_at`` junta data e hora, e as medições recebem Float32 ou
+        Int16.
 
         Args:
             df: DataFrame validado, ainda em texto.
             station_code: Código da estação do arquivo, como ``"A001"``.
+            file_id: Identificador do arquivo, como ``"A001_2024"``.
 
         Returns:
             DataFrame tipado, com o mesmo número de linhas da entrada.
         """
         return df.select(
-            self._output_column(name, dtype, station_code)
+            self._output_column(name, dtype, station_code, file_id)
             for name, dtype in OUTPUT_SCHEMA.items()
         )
 
     def _output_column(
-        self, name: str, dtype: pl.DataType, station_code: str
+        self, name: str, dtype: pl.DataType, station_code: str, file_id: str
     ) -> pl.Expr:
         """Escolhe a expressão que produz uma coluna de ``OUTPUT_SCHEMA``.
 
@@ -251,6 +256,7 @@ class InmetTransformer:
             name: Nome da coluna de saída.
             dtype: Tipo da coluna em ``OUTPUT_SCHEMA``.
             station_code: Código da estação do arquivo.
+            file_id: Identificador do arquivo.
 
         Returns:
             Expressão que gera a coluna, já com o nome de saída.
@@ -260,6 +266,8 @@ class InmetTransformer:
         """
         if name == STATION_CODE:
             return pl.lit(station_code, dtype=pl.String).alias(STATION_CODE)
+        if name == FILE_ID:
+            return pl.lit(file_id, dtype=pl.String).alias(FILE_ID)
         if name == OBSERVED_AT:
             return self._parse_observed_at()
         if dtype == pl.Float32:
@@ -335,7 +343,7 @@ class InmetTransformer:
             typed: DataFrame depois da conversão.
         """
         for name in typed.columns:
-            if name == STATION_CODE:
+            if name in (STATION_CODE, FILE_ID):
                 continue
 
             sources = OBSERVED_AT_SOURCES if name == OBSERVED_AT else (name,)

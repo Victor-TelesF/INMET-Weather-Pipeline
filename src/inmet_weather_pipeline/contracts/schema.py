@@ -9,6 +9,7 @@ from inmet_weather_pipeline.contracts.columns import Col
 # ``station_code`` e ``observed_at`` formam a chave natural da observação.
 OUTPUT_SCHEMA = pl.Schema({
     "station_code": pl.String,
+    "file_id": pl.String,
     "observed_at": pl.Datetime(time_zone="UTC"),
     Col.dew_point_max: pl.Float32,
     Col.dew_point_min: pl.Float32,
@@ -27,4 +28,18 @@ OUTPUT_SCHEMA = pl.Schema({
     Col.wind_dir: pl.Int16,
     Col.wind_speed: pl.Float32,
     Col.wind_gust: pl.Float32,
+    
+})
+
+STATION_METADATA_SCHEMA = pl.Schema({
+    "station_code": pl.String,
+    "region": pl.String,
+    "uf": pl.String,
+    "name": pl.String,
+    "latitude": pl.Float64,
+    "longitude": pl.Float64,
+    "altitude": pl.Float64,
+    "founded_on": pl.Date,
+    "file_id": pl.String,
+    "source_path": pl.String,
 })

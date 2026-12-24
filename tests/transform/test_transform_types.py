@@ -19,9 +19,10 @@ from inmet_weather_pipeline.contracts.records import (
 TRANSFORM_LOGGER = "inmet_weather_pipeline.transform.transformer"
 
 # Esquema de saída escrito à mão, independente de OUTPUT_SCHEMA e SOURCE_LABELS.
-FIRST_COLUMNS = ["station_code", "observed_at"]
+FIRST_COLUMNS = ["station_code", "file_id", "observed_at"]
 EXPECTED_SCHEMA = {
     "station_code": pl.String,
+    "file_id": pl.String,
     "observed_at": pl.Datetime("us", "UTC"),
     "precip": pl.Float32,
     "pressure": pl.Float32,
@@ -96,10 +97,11 @@ def test_t1_profile_2010_produces_output_schema(
 
     assert isinstance(result, TransformedFile)
     assert (result.file_id, result.path) == (record.file_id, record.path)
-    assert result.data.columns[:2] == FIRST_COLUMNS
+    assert result.data.columns[:3] == FIRST_COLUMNS
     assert dict(result.data.schema) == EXPECTED_SCHEMA
     assert result.data.height == 2
     assert result.data["station_code"].to_list() == ["A702", "A702"]
+    assert result.data["file_id"].to_list() == [record.file_id, record.file_id]
     assert result.data["observed_at"].to_list() == [
         datetime(2010, 1, 1, 0, 0, tzinfo=UTC),
         datetime(2010, 1, 1, 1, 0, tzinfo=UTC),
@@ -111,7 +113,7 @@ def test_t1_profile_2010_produces_output_schema(
 def test_t2_profile_2024_parses_utc_suffix(make_record, logs):
     (result,) = transform(make_record())
 
-    assert result.data.columns[:2] == FIRST_COLUMNS
+    assert result.data.columns[:3] == FIRST_COLUMNS
     assert dict(result.data.schema) == EXPECTED_SCHEMA
     assert result.data["observed_at"].to_list() == [
         datetime(2024, 1, 1, 0, 0, tzinfo=UTC),
