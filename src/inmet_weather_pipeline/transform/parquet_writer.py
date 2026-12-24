@@ -1,23 +1,28 @@
-"""Gravação das observações tipadas e dos metadados da estação em Parquet.
+"""Gravação das observações e dos metadados da estação em Parquet.
 
-Fim da etapa Transform e fronteira com o Load: o ``ParquetWriter`` recebe os
-``TransformedFile`` em memória e grava em ``data/processed/``, de onde o Load
-lê. A etapa de qualidade ainda não existe; quando existir, ela fica entre o
-``InmetTransformer`` e este writer, e a quarentena das linhas rejeitadas
-entra aqui.
+Fim da etapa Transform e fronteira com o Load. Saídas, dentro da pasta de
+destino (``data/processed/`` por padrão):
 
-ESBOÇO: assinaturas e contratos, sem implementação. Os pontos marcados como
-PENDENTE dependem das decisões listadas no PLANNING.md (seção 2.1).
+- ``observations/<ano>/<nome do CSV>.parquet``: observações de um arquivo, no
+  esquema ``OUTPUT_SCHEMA``.
+- ``station_metadata/<ano>.parquet``: metadados e caminho de origem de todos
+  os arquivos do lote, uma linha por arquivo, no esquema
+  ``STATION_METADATA_SCHEMA``.
+
+A coluna ``file_id`` liga as duas saídas. A quarentena das linhas rejeitadas
+depende da etapa de qualidade, que ainda não existe.
 """
 
 import logging
 from collections.abc import Iterator
+from dataclasses import asdict
 from pathlib import Path
 
 import polars as pl
 
 from inmet_weather_pipeline.config import DataPaths
 from inmet_weather_pipeline.contracts.records import StationMetadata, TransformedFile
+from inmet_weather_pipeline.contracts.schema import STATION_METADATA_SCHEMA
 
 
 logger = logging.getLogger(__name__)
@@ -26,10 +31,9 @@ logger = logging.getLogger(__name__)
 class ParquetWriter:
     """Grava em Parquet os arquivos entregues pela Transform.
 
-    Consome os ``TransformedFile`` sob demanda, um por vez, e grava as
-    observações de cada um num Parquet próprio. Os metadados da estação de
-    todos os arquivos são acumulados e gravados juntos ao fim do lote, numa
-    tabela separada com uma linha por arquivo, sem deduplicação.
+    Consome um ``TransformedFile`` por vez. As observações são gravadas na
+    hora; os metadados são acumulados e gravados juntos ao fim do lote. Todos
+    os arquivos do lote devem ser do mesmo ano.
     """
 
     def __init__(
@@ -40,93 +44,118 @@ class ParquetWriter:
         """Guarda o iterador e o destino, sem consumir nem criar pastas.
 
         Args:
-            files: Arquivos entregues por
-                ``InmetTransformer.iter_transformed_files``.
-            destination: Raiz das saídas, ``data/processed`` por padrão.
+            files: Arquivos entregues pela Transform.
+            destination: Pasta raiz das saídas.
         """
-        raise NotImplementedError
+        self._files = files
+        self._destination = destination
 
     def write_all(self) -> list[Path]:
-        """Consome o lote inteiro e grava observações e metadados.
+        """Grava o lote inteiro e registra um resumo INFO ao final.
 
-        Fluxo previsto, por arquivo: calcular o destino, acrescentar a
-        linhagem, gravar de forma atômica e guardar os metadados. Ao fim do
-        lote: gravar a tabela de metadados e registrar no log um resumo INFO
-        (arquivos gravados, linhas, falhas).
-
-        PENDENTE: o que fazer se a gravação de um arquivo falhar. Seguir com o
-        lote (como a Transform faz com cabeçalho fora da spec) ou interromper.
+        Um lote vazio gera só um aviso. Uma falha de gravação interrompe o
+        lote: os Parquets já gravados ficam no disco, sem a tabela de
+        metadados e sem resumo.
 
         Returns:
-            Caminhos dos Parquets de observações gravados, na ordem recebida.
-        """
-        raise NotImplementedError
+            Caminhos dos Parquets de observações, na ordem recebida.
 
-    def _target_path(self, file: TransformedFile) -> Path:
+        Raises:
+            OSError: Se o sistema impedir a gravação.
+            polars.exceptions.PolarsError: Se o Polars falhar ao gravar.
+        """
+        written_paths: list[Path] = []
+        metadata_frames: list[pl.DataFrame] = []
+        metadata_path: Path | None = None
+        row_count = 0
+
+        for file in self._files:
+            observations_path = self._observations_path(file)
+            self._write_atomic(file.data, observations_path)
+
+            written_paths.append(observations_path)
+            row_count += file.data.height
+
+            metadata_path = self._station_metadata_path(file)
+            metadata_frames.append(
+                self._station_metadata_frame(file.file_id, file.metadata, file.path)
+            )
+
+        if metadata_path is None:
+            logger.warning(
+                "Nenhum arquivo para gravar | destino=%s", self._destination
+            )
+            return written_paths
+
+        self._write_atomic(pl.concat(metadata_frames), metadata_path)
+
+        logger.info(
+            "Gravação concluída | arquivos=%d | linhas=%d",
+            len(written_paths),
+            row_count,
+        )
+        return written_paths
+
+    def _observations_path(self, file: TransformedFile) -> Path:
         """Calcula o caminho do Parquet de observações de um arquivo.
 
-        PENDENTE (decisão 1): nome e organização das pastas, por exemplo
-        ``<destination>/inmet/year=2024/A001_2024.parquet``. O ``file_id`` já
-        contém o ano. Pela decisão E5, dois CSVs aceitos da mesma estação e
-        ano compartilham o ``file_id``; um nome baseado só nele faria o
-        segundo sobrescrever o primeiro sem aviso.
+        Usa o nome do CSV, e não o ``file_id``, para que dois CSVs da mesma
+        estação e ano não se sobrescrevam.
+        """
+        folder = self._destination / "observations" / self._file_year(file)
+        return folder / f"{file.path.stem}.parquet"
+
+    def _station_metadata_path(self, file: TransformedFile) -> Path:
+        """Calcula o caminho do Parquet de metadados do ano do arquivo."""
+        folder = self._destination / "station_metadata"
+        return folder / f"{self._file_year(file)}.parquet"
+
+    @staticmethod
+    def _file_year(file: TransformedFile) -> str:
+        """Extrai o ano do ``file_id``: ``"A001_2024"`` vira ``"2024"``."""
+        return file.file_id.split("_")[1]
+
+    def _station_metadata_frame(
+        self, file_id: str, metadata: StationMetadata, source_path: Path
+    ) -> pl.DataFrame:
+        """Monta a linha de metadados de um arquivo.
 
         Args:
-            file: Arquivo transformado.
+            file_id: Identificador do arquivo, como ``"A001_2024"``.
+            metadata: Metadados tipados da estação.
+            source_path: Caminho do CSV de origem, gravado como recebido.
 
         Returns:
-            Caminho de destino; a pasta pode ainda não existir.
+            DataFrame de uma linha, no esquema ``STATION_METADATA_SCHEMA``.
         """
-        raise NotImplementedError
-
-    def _with_lineage(self, file: TransformedFile) -> pl.DataFrame:
-        """Acrescenta a linhagem às observações de um arquivo.
-
-        PENDENTE (decisão 3): ``file_id`` e caminho do CSV de origem como
-        colunas do Parquet ou como metadados do arquivo Parquet. O Load
-        precisa deles para a regra de conflito. Se virarem colunas, o esquema
-        gravado deixa de ser exatamente ``OUTPUT_SCHEMA``.
-
-        Args:
-            file: Arquivo transformado.
-
-        Returns:
-            Observações prontas para gravar, com o mesmo número de linhas de
-            ``file.data``.
-        """
-        raise NotImplementedError
+        row = asdict(metadata) | {
+            "file_id": file_id,
+            "source_path": str(source_path),
+        }
+        return pl.DataFrame(row, schema=STATION_METADATA_SCHEMA)
 
     def _write_atomic(self, df: pl.DataFrame, target: Path) -> None:
-        """Grava um DataFrame em Parquet sem deixar arquivo incompleto.
+        """Grava num arquivo temporário e renomeia só no fim.
 
-        PENDENTE (decisão 2): gravar num arquivo temporário na mesma pasta e
-        renomear para ``target`` só no fim, para o Load nunca ler um Parquet
-        pela metade. Cria a pasta de destino se preciso.
+        Uma falha no meio não deixa Parquet incompleto com o nome final. Cria
+        a pasta de destino se preciso. A falha é registrada com o caminho e o
+        motivo, e a exceção original é relançada.
 
         Args:
             df: Dados a gravar.
             target: Caminho final do Parquet.
         """
-        raise NotImplementedError
+        temp_path = target.with_suffix(".parquet.tmp")
 
-    def _station_metadata_frame(
-        self, entries: list[tuple[str, Path, StationMetadata]]
-    ) -> pl.DataFrame:
-        """Junta os ``StationMetadata`` do lote numa tabela.
-
-        Uma linha por arquivo (código + ano), sem deduplicar: coordenadas,
-        altitude e nome podem mudar entre os anos da mesma estação. Recebe só
-        ``file_id``, caminho e metadados, e não o ``TransformedFile`` inteiro,
-        para o lote não manter os DataFrames de observações na memória.
-
-        PENDENTE (decisão 5): esquema da tabela (tipos, colunas de linhagem)
-        e nome do arquivo.
-
-        Args:
-            entries: ``(file_id, path, metadata)`` de cada arquivo do lote, na
-                ordem recebida.
-
-        Returns:
-            Tabela de metadados, uma linha por elemento de ``entries``.
-        """
-        raise NotImplementedError
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            df.write_parquet(temp_path)
+            temp_path.replace(target)
+        except (OSError, pl.exceptions.PolarsError) as error:
+            logger.error(
+                "Falha na gravação | arquivo=%s | erro=%s | motivo=%s",
+                target,
+                type(error).__name__,
+                error,
+            )
+            raise
