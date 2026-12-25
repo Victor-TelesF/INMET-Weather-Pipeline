@@ -4,7 +4,7 @@ import logging
 import math
 from collections.abc import Iterator
 from datetime import date, datetime
-from time import perf_counter
+from time import perf_counter, process_time
 
 import polars as pl
 
@@ -62,17 +62,19 @@ class InmetTransformer:
         arquivo, tipo da exceção e motivo, e o lote segue para o próximo.
 
         Ao fim de uma iteração completa, registra um resumo INFO com os
-        arquivos entregues e o tempo da própria Transform, sem contar a espera
-        pela extração nem por quem consome o iterador.
+        arquivos entregues e o tempo e a CPU da própria Transform, sem contar a
+        extração nem quem consome o iterador. A CPU soma todas as threads,
+        então pode passar do tempo.
 
         Yields:
             Um ``TransformedFile`` por arquivo aceito, na ordem recebida.
         """
         transformed = 0
-        elapsed = 0.0
+        elapsed = cpu = 0.0
 
         for record in self._records:
             start = perf_counter()
+            cpu_start = process_time()
             try:
                 file = self._transform_record(record)
             except InvalidInmetSchemaError as error:
@@ -86,14 +88,16 @@ class InmetTransformer:
                 continue
             finally:
                 elapsed += perf_counter() - start
+                cpu += process_time() - cpu_start
 
             transformed += 1
             yield file
 
         logger.info(
-            "Transformação concluída | arquivos=%d | tempo=%.1fs",
+            "Transformação concluída | arquivos=%d | tempo=%.1fs | cpu=%.1fs",
             transformed,
             elapsed,
+            cpu,
         )
 
     def _transform_record(self, record: InmetFileRecord) -> TransformedFile:

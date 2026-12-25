@@ -408,8 +408,8 @@ def summaries(caplog):
     return read
 
 
-def seconds(summary):
-    return float(summary["tempo"].removesuffix("s"))
+def seconds(summary, field="tempo"):
+    return float(summary[field].removesuffix("s"))
 
 
 def test_summary_counts_only_delivered_files(make_record, columns, summaries):
@@ -460,3 +460,24 @@ def test_elapsed_time_includes_skipped_files(make_record, columns, summaries, cl
     (summary,) = summaries()
     assert summary["arquivos"] == "0"
     assert seconds(summary) >= 1
+
+
+def test_cpu_excludes_the_other_stages(make_record, summaries, clock):
+    def costly_records():
+        for station in ("A701", "A702"):
+            clock.cpu.wait(1000)
+            yield make_record(station=station)
+
+    for _ in InmetTransformer(costly_records()).iter_transformed_files():
+        clock.cpu.wait(1000)
+
+    # Ao menos 10 s de CPU por arquivo, sem os 1000 s das outras etapas.
+    (summary,) = summaries()
+    assert 20 <= seconds(summary, "cpu") < 1000
+
+
+def test_cpu_includes_skipped_files(make_record, columns, summaries, clock):
+    assert transform(make_record(header=[*columns[:-1], "sobra"])) == []
+
+    (summary,) = summaries()
+    assert seconds(summary, "cpu") >= 10

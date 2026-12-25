@@ -24,6 +24,7 @@ REJECTED = "rejeitados"
 DUPLICATES = "duplicatas"
 ROWS = "linhas"
 ELAPSED = "tempo"
+CPU = "cpu"
 
 
 @pytest.fixture
@@ -184,6 +185,27 @@ def test_elapsed_time_includes_rejected_files(
     assert list(extractor_factory(2024).iter_file_records()) == []
 
     assert float(only_summary(logs)[ELAPSED].removesuffix("s")) >= 1
+
+
+def test_cpu_excludes_the_consumer(extractor_factory, write_inmet, logs, clock):
+    write_inmet(station="A001")
+    write_inmet(station="A002")
+
+    for _ in extractor_factory(2024).iter_file_records():
+        clock.cpu.wait(1000)
+
+    # Ao menos 10 s de CPU por arquivo, sem os 1000 s de quem consome.
+    assert 20 <= float(only_summary(logs)[CPU].removesuffix("s")) < 1000
+
+
+def test_cpu_includes_rejected_files(
+    extractor_factory, write_inmet, observation_rows, logs, clock,
+):
+    write_inmet(rows=bad_width_rows(observation_rows))
+
+    assert list(extractor_factory(2024).iter_file_records()) == []
+
+    assert float(only_summary(logs)[CPU].removesuffix("s")) >= 10
 
 
 # --- E5: duplicata de estação e ano ----------------------------------------

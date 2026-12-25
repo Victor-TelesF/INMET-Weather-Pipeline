@@ -17,7 +17,7 @@ import logging
 from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, process_time
 
 import polars as pl
 
@@ -54,8 +54,9 @@ class ParquetWriter:
     def write_all(self) -> list[Path]:
         """Grava o lote inteiro e registra um resumo INFO ao final.
 
-        O resumo traz arquivos, linhas e o tempo da própria gravação, sem
-        contar a espera pela Transform.
+        O resumo traz arquivos, linhas e o tempo e a CPU da própria gravação,
+        sem contar a Transform. A CPU soma todas as threads, então pode passar
+        do tempo.
 
         Um lote vazio gera só um aviso. Uma falha de gravação interrompe o
         lote: os Parquets já gravados ficam no disco, sem a tabela de
@@ -72,10 +73,11 @@ class ParquetWriter:
         metadata_frames: list[pl.DataFrame] = []
         metadata_path: Path | None = None
         row_count = 0
-        elapsed = 0.0
+        elapsed = cpu = 0.0
 
         for file in self._files:
             start = perf_counter()
+            cpu_start = process_time()
             observations_path = self._observations_path(file)
             self._write_atomic(file.data, observations_path)
 
@@ -87,6 +89,7 @@ class ParquetWriter:
                 self._station_metadata_frame(file.file_id, file.metadata, file.path)
             )
             elapsed += perf_counter() - start
+            cpu += process_time() - cpu_start
 
         if metadata_path is None:
             logger.warning(
@@ -95,14 +98,17 @@ class ParquetWriter:
             return written_paths
 
         start = perf_counter()
+        cpu_start = process_time()
         self._write_atomic(pl.concat(metadata_frames), metadata_path)
         elapsed += perf_counter() - start
+        cpu += process_time() - cpu_start
 
         logger.info(
-            "Gravação concluída | arquivos=%d | linhas=%d | tempo=%.1fs",
+            "Gravação concluída | arquivos=%d | linhas=%d | tempo=%.1fs | cpu=%.1fs",
             len(written_paths),
             row_count,
             elapsed,
+            cpu,
         )
         return written_paths
 

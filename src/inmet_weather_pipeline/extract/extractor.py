@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, process_time
 
 from inmet_weather_pipeline.exceptions import (
     EmptyInmetFileError,
@@ -284,10 +284,10 @@ class InmetExtractor:
 
         Ao fim de uma iteração completa, registra um único resumo INFO com
         ano, arquivos descobertos, aceitos, rejeitados, duplicatas, linhas,
-        tempo de leitura e validação dos arquivos e a contagem de rejeições por
-        tipo de exceção. O tempo não inclui a espera por quem consome o
-        iterador. Os contadores reiniciam a cada chamada. Consumo parcial
-        (``close`` ou abandono do gerador) não emite resumo.
+        tempo e CPU de leitura e validação dos arquivos e a contagem de
+        rejeições por tipo de exceção. Os dois não incluem o trabalho de quem
+        consome o iterador. Os contadores reiniciam a cada chamada. Consumo
+        parcial (``close`` ou abandono do gerador) não emite resumo.
 
         Yields:
             Um ``InmetFileRecord`` por arquivo aceito, na ordem de descoberta.
@@ -299,10 +299,11 @@ class InmetExtractor:
         rejections: Counter[str] = Counter()
         first_path_by_id: dict[str, Path] = {}
         accepted = duplicates = rows = 0
-        elapsed = 0.0
+        elapsed = cpu = 0.0
 
         for identifier, file in self._inmet_paths(rejections):
             start = perf_counter()
+            cpu_start = process_time()
             try:
                 metadata, header, observations = self._read_inmet_csv(file)
                 self._validate_station_code(identifier, file, metadata)
@@ -318,6 +319,7 @@ class InmetExtractor:
                 continue
             finally:
                 elapsed += perf_counter() - start
+                cpu += process_time() - cpu_start
 
             if identifier in first_path_by_id:
                 duplicates += 1
@@ -350,7 +352,7 @@ class InmetExtractor:
         )
         logger.info(
             "Extração concluída | ano=%d | arquivos=%d | aceitos=%d | rejeitados=%d"
-            " | duplicatas=%d | linhas=%d | tempo=%.1fs%s",
+            " | duplicatas=%d | linhas=%d | tempo=%.1fs | cpu=%.1fs%s",
             self._year,
             len(self._paths),
             accepted,
@@ -358,5 +360,6 @@ class InmetExtractor:
             duplicates,
             rows,
             elapsed,
+            cpu,
             rejection_fields,
         )
