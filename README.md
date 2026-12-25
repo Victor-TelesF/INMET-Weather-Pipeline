@@ -35,7 +35,7 @@ flowchart LR
 | **2c. Transform — Parquet** | Implementada | Gravação atômica (`ParquetWriter`) de observações por arquivo e metadados consolidados por ano em `data/processed/`, com resumo de execução no log. |
 | **3. Modelagem SQL** | Arquitetura definida | Esquemas `core` (`stations`, `source_files`, `observations`) e `analytics` (views), restrições e migrações versionadas. |
 | **4. Load** | Planejada | Carga transacional e idempotente de `data/processed/` para o PostgreSQL via `psycopg 3` (`COPY`). |
-| **5. Integração e Observabilidade** | Planejada | Coleta automática, CLI local unificada, Docker Compose para o PostgreSQL, CI e métricas de execução. |
+| **5. Integração e Observabilidade** | Parcial | Tempo, CPU, RAM e desfecho de cada execução já vão para o log. Faltam coleta automática, CLI local unificada, Docker Compose para o PostgreSQL, CI e métricas de vazão e qualidade. |
 
 ## Início rápido
 
@@ -64,19 +64,21 @@ Sem informar anos, `download` busca de 2000 até o ano atual (cerca de 1,8 GB de
 - **Interrupção:** se o download parar no meio, rode o mesmo comando; ele continua de onde parou. O que está incompleto fica em `data/raw/inmet/.download/`, e a pasta do ano só aparece quando está completa.
 - **Anos já baixados** não são baixados nem alterados. O INMET atualiza o ano corrente ao longo do ano; para renová-lo, apague `data/raw/inmet/<ano>/` e `data/processed/observations/<ano>/`, baixe e processe de novo. Sem apagar a segunda, Parquets antigos podem sobrar, porque o nome deles inclui a data final do CSV.
 - **Reprocessar** um ano substitui os Parquets dos mesmos arquivos.
-- **Um comando por vez:** os dois gravam no mesmo arquivo de log.
+- **Logs:** cada comando grava no próprio arquivo, `logs/download.log` ou `logs/process.log`. Não rode o mesmo comando duas vezes ao mesmo tempo.
 
 As mesmas etapas podem ser usadas em código:
 
 ```python
 from inmet_weather_pipeline.download.downloader import InmetDownloader
 from inmet_weather_pipeline.logging_config import configure_logging
+from inmet_weather_pipeline.monitoring import log_execution
 from inmet_weather_pipeline.process import process_year
 
-configure_logging()  # grava avisos e resumos em logs/inmet_weather_pipeline.log
+configure_logging()  # grava em logs/inmet_weather_pipeline.log; use name= para mudar
 
-for year in InmetDownloader([2005, 2024]).iter_years():
-    process_year(year)
+with log_execution("meu_script"):  # registra início, fim e erros
+    for year in InmetDownloader([2005, 2024]).iter_years():
+        process_year(year)
 ```
 
 > [!NOTE]
@@ -95,13 +97,30 @@ O pipeline opera **sob demanda**: cada CSV é lido, validado, transformado e per
 
 ### Resumos de execução
 
-Ao fim de um lote completo, cada etapa registra um resumo `INFO`. O `tempo` é o trabalho da própria etapa, sem a espera pelas outras. Uma execução interrompida não gera o resumo do lote em andamento.
+Ao fim de um lote completo, cada etapa registra um resumo `INFO`, e `process_year` registra o do ano:
 
 ```text
-Download concluído | existentes=1 | baixados=2 | falhas=0
-Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=4.3s
-Transformação concluída | arquivos=446 | tempo=17.7s
-Gravação concluída | arquivos=446 | linhas=3844440 | tempo=1.0s
+Execução iniciada | comando=process | anos=1
+Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=4.0s | cpu=4.0s
+Transformação concluída | arquivos=446 | tempo=17.6s | cpu=31.2s
+Gravação concluída | arquivos=446 | linhas=3844440 | tempo=1.6s | cpu=5.7s
+Ano processado | ano=2010 | arquivos=446 | tempo=23.7s | cpu=41.5s | uso_cpu=175% | pico_ram=156MB
+Execução concluída | comando=process | anos=1 | tempo=23.7s | cpu=41.5s | pico_ram=156MB
+```
+
+| Campo | Significado |
+| --- | --- |
+| `tempo` | Nas etapas, só o trabalho da própria etapa, sem a espera pelas outras. No ano e na execução, o tempo total. |
+| `cpu` | Tempo de processador somado de todas as threads; pode passar do `tempo`. |
+| `uso_cpu` | `cpu / tempo`. 100% equivale a um núcleo. |
+| `pico_ram` | Maior uso de RAM desde o início do processo, só no Linux (inclui WSL). |
+
+A execução que não termina fica identificada: Ctrl+C gera `WARNING` (`Execução interrompida pelo usuário`) e um erro gera `ERROR` (`Execução falhou`, com o traceback). Se o processo for morto, só a linha de início aparece. Em nenhum desses casos sai o resumo do ano em andamento.
+
+Para comparar os anos:
+
+```bash
+grep -h "Ano processado" logs/*.log* | sed 's/.*Ano processado | //' | column -t -s '|'
 ```
 
 ### Contratos de saída (`contracts/schema.py`)
@@ -120,7 +139,8 @@ uv run --locked pytest -q
 - `tests/download/`: iteração por ano, retomada, ZIP corrompido, falhas de rede e de disco, contra um servidor HTTP local que simula o portal.
 - `tests/extract/`: descoberta anual, leitura sob demanda, perfis históricos (2000, 2010, 2024), validações estruturais, monitoramento (`INFO`) e duplicatas de estação/ano.
 - `tests/transform/`: tipagem e padronização nos perfis históricos (`InmetTransformer`), metadados da estação, regras de nulos/conversão, escrita atômica e falhas de gravação (`ParquetWriter`) e resumos de execução.
-- `tests/test_process.py`: processamento de um ano, do CSV ao Parquet, e linha de comando.
+- `tests/test_process.py`: processamento de um ano, do CSV ao Parquet, resumo do ano e linha de comando.
+- `tests/test_monitoring.py` e `tests/test_logging_config.py`: início, fim, erro e Ctrl+C de uma execução, CPU e pico de RAM, e arquivo de log de cada comando.
 
 ## Escopo e decisões em aberto
 
@@ -134,11 +154,12 @@ inmet_weather_pipeline/
 ├── data/
 │   ├── raw/inmet/<ano>/          # CSVs originais do INMET (imutáveis)
 │   └── processed/                # Parquets gerados (observations/ e station_metadata/)
-├── logs/                         # Logs rotativos gerados por configure_logging()
+├── logs/                         # Logs rotativos, um arquivo por comando
 ├── src/inmet_weather_pipeline/
 │   ├── config.py                 # Caminhos padrão (DataPaths)
 │   ├── exceptions.py             # Exceções de domínio
 │   ├── logging_config.py         # Configuração de logging rotativo
+│   ├── monitoring.py             # Início, fim, CPU e RAM de cada execução
 │   ├── process.py                # Comando que encadeia Extract, Transform e Parquet
 │   ├── contracts/                # Col/SOURCE_LABELS, dataclasses e schemas Polars
 │   ├── download/                 # Download dos ZIPs anuais (downloader.py) e seu comando
