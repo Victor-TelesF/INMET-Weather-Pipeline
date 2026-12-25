@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from time import perf_counter
 
 from inmet_weather_pipeline.exceptions import (
     EmptyInmetFileError,
@@ -36,7 +37,7 @@ class InmetExtractor:
     resumo da execução é registrado em nível INFO.
     """
 
-    def __init__(self, year: int) -> None:
+    def __init__(self, year: int, source: Path | None = None) -> None:
         """Descobre os CSVs da pasta do ano solicitado.
 
         A lista de caminhos é fixada aqui. Para incluir arquivos adicionados
@@ -44,13 +45,17 @@ class InmetExtractor:
 
         Args:
             year: Ano esperado como ano final no nome de cada arquivo.
+            source: Raiz dos CSVs brutos, com uma subpasta por ano. Por
+                padrão, ``DataPaths().inmet``.
 
         Raises:
             FileNotFoundError: Se a pasta do ano não existir.
             NotADirectoryError: Se o caminho do ano não for uma pasta.
         """
         self._year = year
-        self._paths = find_csv_paths(DataPaths().inmet, year)
+        if source is None:
+            source = DataPaths().inmet
+        self._paths = find_csv_paths(source, year)
 
 
     def _validate_filename(self, file: Path) -> str:
@@ -278,10 +283,11 @@ class InmetExtractor:
         duplicata.
 
         Ao fim de uma iteração completa, registra um único resumo INFO com
-        ano, arquivos descobertos, aceitos, rejeitados, duplicatas, linhas e a
-        contagem de rejeições por tipo de exceção. Os contadores reiniciam a
-        cada chamada. Consumo parcial (``close`` ou abandono do gerador) não
-        emite resumo.
+        ano, arquivos descobertos, aceitos, rejeitados, duplicatas, linhas,
+        tempo de leitura e validação dos arquivos e a contagem de rejeições por
+        tipo de exceção. O tempo não inclui a espera por quem consome o
+        iterador. Os contadores reiniciam a cada chamada. Consumo parcial
+        (``close`` ou abandono do gerador) não emite resumo.
 
         Yields:
             Um ``InmetFileRecord`` por arquivo aceito, na ordem de descoberta.
@@ -293,8 +299,10 @@ class InmetExtractor:
         rejections: Counter[str] = Counter()
         first_path_by_id: dict[str, Path] = {}
         accepted = duplicates = rows = 0
+        elapsed = 0.0
 
         for identifier, file in self._inmet_paths(rejections):
+            start = perf_counter()
             try:
                 metadata, header, observations = self._read_inmet_csv(file)
                 self._validate_station_code(identifier, file, metadata)
@@ -308,6 +316,8 @@ class InmetExtractor:
             ) as error:
                 self._log_rejection(file, error, rejections)
                 continue
+            finally:
+                elapsed += perf_counter() - start
 
             if identifier in first_path_by_id:
                 duplicates += 1
@@ -340,12 +350,13 @@ class InmetExtractor:
         )
         logger.info(
             "Extração concluída | ano=%d | arquivos=%d | aceitos=%d | rejeitados=%d"
-            " | duplicatas=%d | linhas=%d%s",
+            " | duplicatas=%d | linhas=%d | tempo=%.1fs%s",
             self._year,
             len(self._paths),
             accepted,
             rejections.total(),
             duplicates,
             rows,
+            elapsed,
             rejection_fields,
         )

@@ -23,6 +23,7 @@ ACCEPTED = "aceitos"
 REJECTED = "rejeitados"
 DUPLICATES = "duplicatas"
 ROWS = "linhas"
+ELAPSED = "tempo"
 
 
 @pytest.fixture
@@ -147,7 +148,7 @@ def test_batch_with_only_rejected_files_still_emits_summary(
 
 
 def test_counters_restart_on_each_iteration(
-    extractor_factory, write_inmet, logs,
+    extractor_factory, write_inmet, logs, clock,
 ):
     write_inmet(station="A001")
     write_inmet(name="relatorio_qualquer.CSV")
@@ -160,6 +161,29 @@ def test_counters_restart_on_each_iteration(
     assert first == second
     assert second[ACCEPTED] == "1"
     assert second[REJECTED] == "1"
+
+
+def test_elapsed_time_excludes_the_consumer(
+    extractor_factory, write_inmet, logs, clock,
+):
+    write_inmet(station="A001")
+    write_inmet(station="A002")
+
+    for _ in extractor_factory(2024).iter_file_records():
+        clock.wait(1000)
+
+    # Ao menos 1 s de relógio por arquivo, sem as esperas de 1000 s.
+    assert 2 <= float(only_summary(logs)[ELAPSED].removesuffix("s")) < 1000
+
+
+def test_elapsed_time_includes_rejected_files(
+    extractor_factory, write_inmet, observation_rows, logs, clock,
+):
+    write_inmet(rows=bad_width_rows(observation_rows))
+
+    assert list(extractor_factory(2024).iter_file_records()) == []
+
+    assert float(only_summary(logs)[ELAPSED].removesuffix("s")) >= 1
 
 
 # --- E5: duplicata de estação e ano ----------------------------------------

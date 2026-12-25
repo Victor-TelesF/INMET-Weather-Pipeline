@@ -116,3 +116,25 @@ def write_inmet(inmet_root, metadata_rows, columns, observation_rows):
         return path
 
     return write
+
+
+class FakeClock:
+    """Relógio das etapas: cada leitura avança 1 s, e ``wait`` simula espera."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        self.now += 1
+        return self.now
+
+    def wait(self, seconds):
+        self.now += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = FakeClock()
+    for module in ("extract.extractor", "transform.transformer", "transform.parquet_writer"):
+        monkeypatch.setattr(f"inmet_weather_pipeline.{module}.perf_counter", fake)
+    return fake
