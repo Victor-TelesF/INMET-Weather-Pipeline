@@ -58,3 +58,14 @@ class InvalidInmetDateRangeError(InmetError):
 
 class NoInmetFilesFoundError(InmetError):
     """A pasta do ano existe, mas não contém nenhum CSV."""
+
+
+class InmetDownloadError(InmetError):
+    """Falha de rede ou ZIP inválido ao baixar um ano do INMET.
+
+    O ano é pulado com aviso, depois de novas tentativas, e o lote segue.
+    """
+
+
+class InmetYearNotPublishedError(InmetDownloadError):
+    """O portal do INMET não tem ZIP para o ano solicitado (HTTP 404)."""
