@@ -31,14 +31,17 @@ já estejam implementadas.
 | --- | --- |
 | `README.md` | Documentação do projeto: pipeline e estado das etapas, uso, contratos da Extract v1 e da Transform, resumo da suíte, decisões em aberto e estrutura. Pode estar desatualizado em relação ao código. |
 | `PLANNING.md` | Documento de trabalho do autor, não rastreado pelo git: plano do pipeline, contratos por método da Transform, decisões confirmadas e pendentes. Mantenha-o em dia quando o autor decidir algo; pode divergir do código. |
-| `src/inmet_weather_pipeline/extract/` | Etapa Extract: descoberta dos CSVs do ano (`find_csv_paths`, em `discovery.py`) e leitura e validação estrutural (`InmetExtractor`, em `extractor.py`). |
-| `src/inmet_weather_pipeline/transform/` | Etapa Transform: tipos e esquema (`InmetTransformer`, em `transformer.py`) e gravação em Parquet (`ParquetWriter`, em `parquet_writer.py`, só esboço sem implementação). Qualidade e carga ainda não existem. |
+| `src/inmet_weather_pipeline/download/` | Etapa Download, anterior e independente do Extract: baixa os ZIPs anuais do INMET e extrai os CSVs em `data/raw/inmet/<ano>/` (`InmetDownloader`, em `downloader.py`). O incompleto fica em `data/raw/inmet/.download/`. Comando: `python -m inmet_weather_pipeline.download [ano ...]`. |
+| `src/inmet_weather_pipeline/extract/` | Etapa Extract: descoberta dos CSVs do ano (`find_csv_paths`, em `discovery.py`) e leitura e validação estrutural (`InmetExtractor`, em `extractor.py`). A raiz dos CSVs pode ser informada em `source`. |
+| `src/inmet_weather_pipeline/transform/` | Etapa Transform: tipos e esquema (`InmetTransformer`, em `transformer.py`) e gravação em Parquet (`ParquetWriter`, em `parquet_writer.py`). A qualidade ainda não está implementada, e a carga ainda não existe. |
+| `src/inmet_weather_pipeline/process.py` | Encadeia Extract, Transform e `ParquetWriter` para os anos já baixados, sem rede. É o único módulo que importa mais de uma etapa. Comando: `python -m inmet_weather_pipeline.process [ano ...]`. |
 | `src/inmet_weather_pipeline/contracts/` | Contratos de dados entre as etapas: colunas (`Col` e `SOURCE_LABELS`, em `columns.py`), registros (`InmetFileRecord`, `StationMetadata`, `TransformedFile`, em `records.py`) e esquema de saída da Transform (`OUTPUT_SCHEMA`, em `schema.py`). |
 | `src/inmet_weather_pipeline/config.py` | Caminhos de dados e de logs (`DataPaths`), relativos à raiz do repositório. |
 | `src/inmet_weather_pipeline/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
 | `src/inmet_weather_pipeline/logging_config.py` | Configuração de logging (`configure_logging`). |
-| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos e diretórios temporários; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
-| `notebooks/` | Notebooks históricos. Não reexecute nem regrave sem necessidade autorizada. |
+| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform e o `ParquetWriter`. `tests/test_process.py` cobre o `process.py`. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
+| `exploration/` | Scripts de exploração do autor, convertidos dos antigos notebooks e ignorados pelo git. São registros históricos: podem usar API antiga ou pacotes não instalados. Não execute nem altere sem pedido. |
+| `main.py` | Script do autor que baixa os anos que faltam e processa todos. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
 | `data/processed/` | Destino dos dados processados; não regenere durante auditoria. |
 | `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
@@ -55,9 +58,10 @@ Transform fica no `PLANNING.md`. Ao revisar, trate os dois como mais fontes a
 comparar com testes e código, e registre divergências em vez de corrigi-las
 sem pedido.
 
-A Transform de tipos e esquema já existe e segue o mesmo fluxo de revisão.
-Qualidade, Parquet, modelagem SQL e carga também seguirão quando forem
-implementadas. Não crie uma camada nova durante a revisão de outra.
+O download, a Transform de tipos e esquema e a gravação em Parquet já existem e
+seguem o mesmo fluxo de revisão. Qualidade, modelagem SQL e carga também
+seguirão quando forem implementadas. Não crie uma camada nova durante a
+revisão de outra.
 
 ## Etapa 1 — revisão da camada
 
@@ -102,7 +106,8 @@ Use como checklist de investigação, não como decisões já aprovadas:
 - Examine a exceção efetivamente lançada e sua causa; não suponha que exceções
   de domínio declaradas já sejam utilizadas pelos leitores.
 - O resumo INFO da execução só sai ao fim de uma iteração completa; confira
-  contagens de aceitos, rejeitados (por tipo), duplicatas e linhas.
+  contagens de aceitos, rejeitados (por tipo), duplicatas e linhas, e o
+  `tempo`, que não deve incluir a espera por quem consome o iterador.
 
 ### Pontos de atenção na Transform INMET
 
@@ -115,6 +120,9 @@ Use como checklist de investigação, não como decisões já aprovadas:
   de conversão, que vira nulo com log. `0` é medição válida.
 - Confira o esquema de saída contra `OUTPUT_SCHEMA`: nomes, tipos, ordem de
   `station_code` e `observed_at`, e número de linhas igual ao da entrada.
+- O resumo INFO da Transform (`arquivos` e `tempo`) só sai ao fim de uma
+  iteração completa; o tempo inclui arquivos pulados e exclui a espera pelas
+  outras etapas.
 - Metadados são lidos pela posição e não são deduplicados; não invente regra
   de prevalência entre anos da mesma estação.
 
@@ -175,8 +183,10 @@ Prefira o ambiente existente e não atualize dependências para contornar falhas
 
 ```bash
 # Ambiente existente no Linux/WSL; evita bytecode e cache do pytest na auditoria.
+.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/download
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/extract
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/transform
+.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_process.py
 .venv/bin/python -B -m pytest -q -p no:cacheprovider
 
 # Alternativa com o ambiente já sincronizado pelo uv.
