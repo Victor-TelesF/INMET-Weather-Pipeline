@@ -388,3 +388,75 @@ def test_out_of_spec_header_skips_file_and_batch_continues(
     (message,) = warnings(logs)
     assert invalid.file_id in message
     assert "InvalidInmetSchemaError" in message
+
+
+# --- Resumo ------------------------------------------------------------------
+
+
+@pytest.fixture
+def summaries(caplog):
+    """Devolve os campos ``chave=valor`` de cada resumo INFO emitido até agora."""
+    caplog.set_level(logging.INFO, logger=TRANSFORM_LOGGER)
+
+    def read():
+        return [
+            dict(re.findall(r"(\w+)=([^|\s]+)", record.getMessage()))
+            for record in caplog.records
+            if record.name == TRANSFORM_LOGGER and record.levelno == logging.INFO
+        ]
+
+    return read
+
+
+def seconds(summary):
+    return float(summary["tempo"].removesuffix("s"))
+
+
+def test_summary_counts_only_delivered_files(make_record, columns, summaries):
+    invalid = make_record(station="A702", header=[*columns[:-1], "sobra"])
+
+    transform(make_record(station="A701"), invalid, make_record(station="A703"))
+
+    (summary,) = summaries()
+    assert summary["arquivos"] == "2"
+
+
+def test_summary_waits_for_the_iteration_to_finish(make_record, summaries):
+    files = InmetTransformer(iter([make_record()])).iter_transformed_files()
+
+    next(files)
+    assert summaries() == []
+
+    assert list(files) == []
+    assert len(summaries()) == 1
+
+
+def test_partial_consumption_emits_no_summary(make_record, summaries):
+    files = InmetTransformer(iter([make_record()])).iter_transformed_files()
+
+    next(files)
+    files.close()
+
+    assert summaries() == []
+
+
+def test_elapsed_time_excludes_the_other_stages(make_record, summaries, clock):
+    def slow_records():
+        for station in ("A701", "A702"):
+            clock.wait(1000)
+            yield make_record(station=station)
+
+    for _ in InmetTransformer(slow_records()).iter_transformed_files():
+        clock.wait(1000)
+
+    # Ao menos 1 s de relógio por arquivo, sem as esperas de 1000 s.
+    (summary,) = summaries()
+    assert 2 <= seconds(summary) < 1000
+
+
+def test_elapsed_time_includes_skipped_files(make_record, columns, summaries, clock):
+    assert transform(make_record(header=[*columns[:-1], "sobra"])) == []
+
+    (summary,) = summaries()
+    assert summary["arquivos"] == "0"
+    assert seconds(summary) >= 1

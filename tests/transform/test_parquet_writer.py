@@ -284,3 +284,17 @@ def test_complete_batch_logs_one_summary_with_files_and_rows(
     # O caminho temporário pode ter números; só interessam as contagens.
     numbers = re.findall(r"\b\d+\b", summaries[0].replace(str(tmp_path), ""))
     assert {"2", "7"} <= set(numbers)
+
+
+def test_elapsed_time_excludes_the_transform(make_file, tmp_path, logs, clock):
+    def slow_files():
+        for station in ("A001", "A002"):
+            clock.wait(1000)
+            yield make_file(station)
+
+    ParquetWriter(slow_files(), tmp_path).write_all()
+
+    (summary,) = messages(logs, logging.INFO, logging.INFO)
+    elapsed = float(re.search(r"tempo=([\d.]+)s", summary)[1])
+    # Ao menos 1 s por arquivo e 1 s dos metadados, sem as esperas de 1000 s.
+    assert 3 <= elapsed < 1000

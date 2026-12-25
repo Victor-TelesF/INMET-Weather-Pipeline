@@ -4,6 +4,7 @@ import logging
 import math
 from collections.abc import Iterator
 from datetime import date, datetime
+from time import perf_counter
 
 import polars as pl
 
@@ -60,13 +61,20 @@ class InmetTransformer:
         conversão. Arquivos com cabeçalho fora da spec geram um aviso com
         arquivo, tipo da exceção e motivo, e o lote segue para o próximo.
 
+        Ao fim de uma iteração completa, registra um resumo INFO com os
+        arquivos entregues e o tempo da própria Transform, sem contar a espera
+        pela extração nem por quem consome o iterador.
+
         Yields:
             Um ``TransformedFile`` por arquivo aceito, na ordem recebida.
         """
+        transformed = 0
+        elapsed = 0.0
+
         for record in self._records:
+            start = perf_counter()
             try:
-                raw = self._standardize_columns(self._to_dataframe(record))
-                self._validate_schema(raw)
+                file = self._transform_record(record)
             except InvalidInmetSchemaError as error:
                 logger.warning(
                     "Arquivo ignorado | arquivo=%s | id=%s | erro=%s | motivo=%s",
@@ -76,17 +84,40 @@ class InmetTransformer:
                     error,
                 )
                 continue
+            finally:
+                elapsed += perf_counter() - start
 
-            metadata = self._parse_metadata(record)
-            typed = self._cast_types(raw, metadata.station_code, record.file_id)
-            self._log_cast_failures(record, raw, typed)
+            transformed += 1
+            yield file
 
-            yield TransformedFile(
-                file_id=record.file_id,
-                path=record.path,
-                metadata=metadata,
-                data=typed,
-            )
+        logger.info(
+            "Transformação concluída | arquivos=%d | tempo=%.1fs",
+            transformed,
+            elapsed,
+        )
+
+    def _transform_record(self, record: InmetFileRecord) -> TransformedFile:
+        """Transforma um registro e registra as falhas de conversão.
+
+        Args:
+            record: Registro bruto de um CSV.
+
+        Raises:
+            InvalidInmetSchemaError: Se o cabeçalho estiver fora da spec.
+        """
+        raw = self._standardize_columns(self._to_dataframe(record))
+        self._validate_schema(raw)
+
+        metadata = self._parse_metadata(record)
+        typed = self._cast_types(raw, metadata.station_code, record.file_id)
+        self._log_cast_failures(record, raw, typed)
+
+        return TransformedFile(
+            file_id=record.file_id,
+            path=record.path,
+            metadata=metadata,
+            data=typed,
+        )
 
     def _to_dataframe(self, record: InmetFileRecord) -> pl.DataFrame:
         """Monta o DataFrame bruto de um registro.
