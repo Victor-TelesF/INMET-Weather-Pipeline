@@ -12,6 +12,9 @@ data/**
 !data/**/
 !data/**/.gitkeep
 
+# Scripts de exploração, só locais
+exploration/
+
 # Jupyter e caches
 .ipynb_checkpoints/
 .jupyter/

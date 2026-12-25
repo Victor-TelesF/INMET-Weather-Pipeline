@@ -20,7 +20,3 @@ addopts = "-ra"
 dev = [
     "pytest>=9.2.0",
 ]
-notebooks = [
-    "ipykernel>=7.4.0",
-    "jupyterlab>=4.6.6",
-]
