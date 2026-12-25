@@ -8,10 +8,12 @@ todas as pastas de ano existentes.
 import argparse
 import logging
 from pathlib import Path
+from time import perf_counter, process_time
 
 from inmet_weather_pipeline.config import DataPaths
 from inmet_weather_pipeline.extract.extractor import InmetExtractor
 from inmet_weather_pipeline.logging_config import configure_logging
+from inmet_weather_pipeline.monitoring import log_execution, peak_ram
 from inmet_weather_pipeline.transform.parquet_writer import ParquetWriter
 from inmet_weather_pipeline.transform.transformer import InmetTransformer
 
@@ -42,7 +44,10 @@ def process_year(
 ) -> list[Path]:
     """Processa um ano, do CSV ao Parquet, um arquivo por vez.
 
-    Os Parquets já existentes dos mesmos arquivos são substituídos.
+    Os Parquets já existentes dos mesmos arquivos são substituídos. Ao fim,
+    registra um resumo INFO do ano: arquivos gravados, tempo total, CPU,
+    ``uso_cpu`` (100% equivale a um núcleo) e o pico de RAM desde o início do
+    processo.
 
     Args:
         year: Ano a processar.
@@ -56,9 +61,26 @@ def process_year(
         FileNotFoundError: Se a pasta do ano não existir.
         NoInmetFilesFoundError: Se a pasta do ano não tiver nenhum CSV.
     """
+    start = perf_counter()
+    cpu_start = process_time()
+
     records = InmetExtractor(year, source).iter_file_records()
     transformed = InmetTransformer(records).iter_transformed_files()
-    return ParquetWriter(transformed, destination).write_all()
+    paths = ParquetWriter(transformed, destination).write_all()
+
+    elapsed = perf_counter() - start
+    cpu = process_time() - cpu_start
+    logger.info(
+        "Ano processado | ano=%d | arquivos=%d | tempo=%.1fs | cpu=%.1fs"
+        " | uso_cpu=%.0f%% | pico_ram=%s",
+        year,
+        len(paths),
+        elapsed,
+        cpu,
+        100 * cpu / elapsed,
+        peak_ram(),
+    )
+    return paths
 
 
 def main() -> None:
@@ -76,14 +98,15 @@ def main() -> None:
     )
     years = parser.parse_args().years
 
-    configure_logging()
-    years = years or find_years(DataPaths.inmet)
-    if not years:
-        logger.warning("Nenhum ano para processar | origem=%s", DataPaths.inmet)
+    with log_execution("process", years=len(years) or None):
+        years = years or find_years(DataPaths.inmet)
+        if not years:
+            logger.warning("Nenhum ano para processar | origem=%s", DataPaths.inmet)
 
-    for year in years:
-        process_year(year)
+        for year in years:
+            process_year(year)
 
 
 if __name__ == "__main__":
+    configure_logging(name="process")
     main()

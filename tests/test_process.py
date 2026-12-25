@@ -5,14 +5,17 @@ configuração de log são substituídas.
 """
 
 import logging
+import re
 import sys
 
 import polars as pl
 import pytest
 
+import inmet_weather_pipeline.monitoring as monitoring_module
 import inmet_weather_pipeline.process as process_module
 from inmet_weather_pipeline.exceptions import NoInmetFilesFoundError
 from inmet_weather_pipeline.process import find_years, main, process_year
+from inmet_weather_pipeline.transform.parquet_writer import ParquetWriter
 
 
 @pytest.fixture
@@ -96,6 +99,62 @@ def test_process_year_with_empty_folder_raises(inmet_root, tmp_path):
         process_year(2024, inmet_root, tmp_path / "processed")
 
 
+# --- resumo do ano -----------------------------------------------------------
+
+
+def year_summaries(caplog):
+    return [
+        dict(re.findall(r"(\w+)=([^|\s]+)", record.getMessage()))
+        for record in caplog.records
+        if record.name == process_module.__name__ and record.levelno == logging.INFO
+    ]
+
+
+def test_year_summary_has_files_time_cpu_usage_and_ram(
+    inmet_root, write_inmet, tmp_path, monkeypatch, caplog,
+):
+    clocks = {"perf_counter": 50.0, "process_time": 50.0}
+
+    class CostlyWriter(ParquetWriter):
+        def write_all(self):
+            clocks["perf_counter"] += 10
+            clocks["process_time"] += 17
+            return super().write_all()
+
+    monkeypatch.setattr(process_module, "ParquetWriter", CostlyWriter)
+    monkeypatch.setattr(process_module, "peak_ram", lambda: "151MB")
+    for name in clocks:
+        monkeypatch.setattr(process_module, name, lambda name=name: clocks[name])
+    caplog.set_level(logging.INFO, logger=process_module.__name__)
+    write_inmet(name="fora-do-padrao.CSV")
+    write_inmet(station="A001")
+    write_inmet(station="A702")
+
+    process_year(2024, inmet_root, tmp_path / "processed")
+
+    # 17 s de CPU em 10 s: 1,7 núcleo. Só os arquivos gravados são contados.
+    assert year_summaries(caplog) == [
+        {
+            "ano": "2024",
+            "arquivos": "2",
+            "tempo": "10.0s",
+            "cpu": "17.0s",
+            "uso_cpu": "170%",
+            "pico_ram": "151MB",
+        }
+    ]
+
+
+def test_failed_year_has_no_summary(inmet_root, tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger=process_module.__name__)
+    (inmet_root / "2024").mkdir()
+
+    with pytest.raises(NoInmetFilesFoundError):
+        process_year(2024, inmet_root, tmp_path / "processed")
+
+    assert year_summaries(caplog) == []
+
+
 # --- linha de comando --------------------------------------------------------
 
 
@@ -127,3 +186,25 @@ def test_command_rejects_a_year_that_is_not_a_number(run_main, capsys):
 
     assert error.value.code == 2
     assert "abc" in capsys.readouterr().err
+
+
+def test_command_logs_the_error_that_stops_it(run_main, inmet_root, caplog):
+    (inmet_root / "2024").mkdir()
+
+    with pytest.raises(NoInmetFilesFoundError):
+        run_main("2024")
+
+    (error,) = [r for r in caplog.records if r.name == monitoring_module.__name__]
+    assert error.levelno == logging.ERROR
+    assert "erro=NoInmetFilesFoundError" in error.getMessage()
+
+
+def test_command_logs_a_missing_data_folder(run_main, inmet_root, caplog):
+    inmet_root.rmdir()
+
+    with pytest.raises(FileNotFoundError):
+        run_main()
+
+    (error,) = [r for r in caplog.records if r.name == monitoring_module.__name__]
+    assert error.levelno == logging.ERROR
+    assert "erro=FileNotFoundError" in error.getMessage()
