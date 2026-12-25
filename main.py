@@ -1,0 +1,12 @@
+"""Baixa os anos que faltam e processa todos, do CSV ao Parquet."""
+
+from inmet_weather_pipeline.download.downloader import InmetDownloader
+from inmet_weather_pipeline.logging_config import configure_logging
+from inmet_weather_pipeline.process import process_year
+
+
+configure_logging()
+
+# Para rodar só alguns anos: InmetDownloader([2005, 2010]).
+for year in InmetDownloader().iter_years():
+    process_year(year)
