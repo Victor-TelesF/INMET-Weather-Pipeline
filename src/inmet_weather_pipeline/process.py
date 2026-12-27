@@ -1,4 +1,4 @@
-"""Processamento dos CSVs já baixados: Extract, Transform e Parquet.
+"""Processamento dos CSVs já baixados: Extract, Transform, qualidade e Parquet.
 
 Não acessa a rede. Execução direta:
 ``python -m inmet_weather_pipeline.process [ano ...]``. Sem anos, processa
@@ -15,6 +15,10 @@ from inmet_weather_pipeline.extract.extractor import InmetExtractor
 from inmet_weather_pipeline.logging_config import configure_logging
 from inmet_weather_pipeline.monitoring import log_execution, peak_ram
 from inmet_weather_pipeline.transform.parquet_writer import ParquetWriter
+from inmet_weather_pipeline.transform.quality.checker import QualityChecker
+from inmet_weather_pipeline.transform.quality.temperature_limits import (
+    read_temperature_limits,
+)
 from inmet_weather_pipeline.transform.transformer import InmetTransformer
 
 
@@ -41,6 +45,7 @@ def process_year(
     year: int,
     source: Path = DataPaths.inmet,
     destination: Path = DataPaths.processed,
+    temperature_limits: Path = DataPaths.temperature_limits,
 ) -> list[Path]:
     """Processa um ano, do CSV ao Parquet, um arquivo por vez.
 
@@ -53,12 +58,13 @@ def process_year(
         year: Ano a processar.
         source: Raiz dos CSVs brutos, com uma subpasta por ano.
         destination: Pasta raiz das saídas.
+        temperature_limits: CSV dos limites de temperatura por estação e mês.
 
     Returns:
         Caminhos dos Parquets de observações gravados.
 
     Raises:
-        FileNotFoundError: Se a pasta do ano não existir.
+        FileNotFoundError: Se a pasta do ano ou o CSV dos limites não existir.
         NoInmetFilesFoundError: Se a pasta do ano não tiver nenhum CSV.
     """
     start = perf_counter()
@@ -66,7 +72,9 @@ def process_year(
 
     records = InmetExtractor(year, source).iter_file_records()
     transformed = InmetTransformer(records).iter_transformed_files()
-    paths = ParquetWriter(transformed, destination).write_all()
+    checker = QualityChecker(read_temperature_limits(temperature_limits))
+    checked = checker.iter_checked_files(transformed)
+    paths = ParquetWriter(checked, destination).write_all()
 
     elapsed = perf_counter() - start
     cpu = process_time() - cpu_start

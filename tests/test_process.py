@@ -18,6 +18,19 @@ from inmet_weather_pipeline.process import find_years, main, process_year
 from inmet_weather_pipeline.transform.parquet_writer import ParquetWriter
 
 
+LIMITS_HEADER = "station_code,month,years,low,high\n"
+
+
+@pytest.fixture(autouse=True)
+def limits_path(monkeypatch, tmp_path):
+    """Limites de temperatura sintéticos na raiz temporária, e não os do projeto."""
+    path = tmp_path / "reference" / "temperature_limits.csv"
+    path.parent.mkdir()
+    path.write_text(LIMITS_HEADER + "A999,1,5,20.00,30.00\n")
+    monkeypatch.chdir(tmp_path)
+    return path
+
+
 @pytest.fixture
 def run_main(monkeypatch, tmp_path, inmet_root):
     """Executa o comando numa raiz temporária e devolve a pasta das saídas."""
@@ -75,6 +88,66 @@ def test_process_year_writes_observations_and_metadata(
     assert observations["temp"].to_list() == pytest.approx([23.6, -2.5])
     metadata = pl.read_parquet(destination / "station_metadata" / "2024.parquet")
     assert metadata["source_path"].to_list() == [str(source) for source in sources]
+
+
+def test_process_year_applies_the_quality_before_writing(
+    inmet_root, write_inmet, observation_rows, tmp_path,
+):
+    # Umidade impossível na primeira hora; rajada menor que o vento na segunda.
+    observation_rows[0][15] = "130"
+    observation_rows[1][17:19] = ["1,5", "4,5"]
+    write_inmet(rows=observation_rows)
+    destination = tmp_path / "processed"
+
+    (path,) = process_year(2024, inmet_root, destination)
+
+    observations = pl.read_parquet(path)
+    assert observations["humidity"].to_list() == [None, 89]
+    assert observations["wind_gust"].to_list()[1] == 1.5
+    records = {
+        table: sorted(
+            pl.read_parquet(destination / table / "2024.parquet")
+            .select("file_id", "variable", "value")
+            .rows()
+        )
+        for table in ("quarantine", "suspects")
+    }
+    assert records == {
+        "quarantine": [("A702_2024", "humidity", 130.0)],
+        "suspects": [
+            ("A702_2024", "wind_gust", 1.5),
+            ("A702_2024", "wind_speed", 4.5),
+        ],
+    }
+
+
+def test_process_year_uses_the_temperature_limits(
+    inmet_root, write_inmet, tmp_path, limits_path,
+):
+    limits_path.write_text(LIMITS_HEADER + "A702,1,5,18.00,30.00\n")
+    write_inmet()
+    destination = tmp_path / "processed"
+
+    process_year(2024, inmet_root, destination)
+
+    # A segunda hora do CSV sintético tem -2,5, -2 e -4 °C.
+    suspects = pl.read_parquet(destination / "suspects" / "2024.parquet")
+    assert sorted(suspects.select("variable", "value").rows()) == [
+        ("temp", -2.5), ("temp_max", -2.0), ("temp_min", -4.0),
+    ]
+
+
+def test_process_year_without_the_temperature_limits_writes_nothing(
+    inmet_root, write_inmet, tmp_path, limits_path,
+):
+    limits_path.unlink()
+    write_inmet()
+    destination = tmp_path / "processed"
+
+    with pytest.raises(FileNotFoundError):
+        process_year(2024, inmet_root, destination)
+
+    assert not destination.exists()
 
 
 def test_process_year_keeps_going_after_a_rejected_file(

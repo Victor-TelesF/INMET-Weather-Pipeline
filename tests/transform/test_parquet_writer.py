@@ -9,8 +9,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from inmet_weather_pipeline.contracts.records import StationMetadata, TransformedFile
-from inmet_weather_pipeline.contracts.schema import OUTPUT_SCHEMA
+from inmet_weather_pipeline.contracts.records import CheckedFile, StationMetadata
+from inmet_weather_pipeline.contracts.schema import OUTPUT_SCHEMA, QUALITY_RECORD_SCHEMA
 from inmet_weather_pipeline.transform.parquet_writer import ParquetWriter
 
 WRITER_LOGGER = "inmet_weather_pipeline.transform.parquet_writer"
@@ -30,13 +30,41 @@ EXPECTED_METADATA_SCHEMA = {
 }
 
 
+# Esquema dos registros escrito à mão (Q15), igual nas duas tabelas.
+EXPECTED_RECORD_SCHEMA = {
+    "file_id": pl.String,
+    "observed_at": pl.Datetime("us", "UTC"),
+    "variable": pl.String,
+    "value": pl.Float32,
+    "rule": pl.String,
+}
+
+# Atributo do ``CheckedFile`` e pasta de destino têm o mesmo nome.
+RECORD_TABLES = ("quarantine", "suspects")
+
+
 def csv_name(station, year=2024, start="01-01"):
     return f"INMET_CO_DF_{station}_SINTETICA_{start}-{year}_A_31-12-{year}"
 
 
+def record_frame(file_id, year, records):
+    """Registros da qualidade a partir de ``(variável, valor, regra)``."""
+    return pl.DataFrame(
+        [
+            (file_id, datetime(year, 1, 1, tzinfo=UTC), *record)
+            for record in records
+        ],
+        schema=QUALITY_RECORD_SCHEMA,
+        orient="row",
+    )
+
+
 @pytest.fixture
 def make_file():
-    def make(station="A001", *, year=2024, start="01-01", rows=2, **metadata):
+    def make(
+        station="A001", *, year=2024, start="01-01", rows=2,
+        quarantine=(), suspects=(), **metadata,
+    ):
         file_id = f"{station}_{year}"
         fields = {
             "station_code": station,
@@ -62,11 +90,13 @@ def make_file():
             ],
             schema=OUTPUT_SCHEMA,
         )
-        return TransformedFile(
+        return CheckedFile(
             file_id=file_id,
             path=Path(f"data/raw/inmet/{year}/{csv_name(station, year, start)}.CSV"),
             metadata=StationMetadata(**(fields | metadata)),
             data=data,
+            quarantine=record_frame(file_id, year, quarantine),
+            suspects=record_frame(file_id, year, suspects),
         )
 
     return make
@@ -182,6 +212,68 @@ def test_running_again_replaces_the_same_files(make_file, tmp_path):
     assert list(tmp_path.rglob("*.tmp")) == []
 
 
+# --- Quarentena e suspeitos ------------------------------------------------
+
+
+def test_records_of_all_files_go_to_one_parquet_per_year(make_file, tmp_path):
+    files = [
+        make_file(
+            "A001",
+            quarantine=[("humidity", 130.0, "regra-q")],
+            suspects=[("temp_min", 25.0, "regra-s"), ("temp_max", 20.0, "regra-s")],
+        ),
+        make_file("A002"),
+        make_file("A003", quarantine=[("wind_gust", 93.5, "regra-q")]),
+    ]
+
+    ParquetWriter(iter(files), tmp_path).write_all()
+
+    midnight = datetime(2024, 1, 1, tzinfo=UTC)
+    quarantine = pl.read_parquet(tmp_path / "quarantine" / "2024.parquet")
+    suspects = pl.read_parquet(tmp_path / "suspects" / "2024.parquet")
+    assert dict(quarantine.schema) == EXPECTED_RECORD_SCHEMA
+    assert dict(suspects.schema) == EXPECTED_RECORD_SCHEMA
+    assert sorted(quarantine.rows()) == [
+        ("A001_2024", midnight, "humidity", 130.0, "regra-q"),
+        ("A003_2024", midnight, "wind_gust", 93.5, "regra-q"),
+    ]
+    assert sorted(suspects.rows()) == [
+        ("A001_2024", midnight, "temp_max", 20.0, "regra-s"),
+        ("A001_2024", midnight, "temp_min", 25.0, "regra-s"),
+    ]
+
+
+@pytest.mark.parametrize("table", RECORD_TABLES)
+def test_year_without_records_still_has_an_empty_table(make_file, tmp_path, table):
+    ParquetWriter(iter([make_file()]), tmp_path).write_all()
+
+    saved = pl.read_parquet(tmp_path / table / "2024.parquet")
+    assert saved.is_empty()
+    assert dict(saved.schema) == EXPECTED_RECORD_SCHEMA
+
+
+@pytest.mark.parametrize("table", RECORD_TABLES)
+def test_running_again_clears_the_previous_records(make_file, tmp_path, table):
+    before = make_file(**{table: [("humidity", 130.0, "regra")]})
+    ParquetWriter(iter([before]), tmp_path).write_all()
+    assert pl.read_parquet(tmp_path / table / "2024.parquet").height == 1
+
+    ParquetWriter(iter([make_file()]), tmp_path).write_all()
+
+    assert pl.read_parquet(tmp_path / table / "2024.parquet").is_empty()
+
+
+@pytest.mark.parametrize("table", RECORD_TABLES)
+def test_each_year_has_its_own_records(make_file, tmp_path, table):
+    for year in (2023, 2024):
+        file = make_file(year=year, **{table: [("humidity", 130.0, "regra")]})
+        ParquetWriter(iter([file]), tmp_path).write_all()
+
+    for year in (2023, 2024):
+        saved = pl.read_parquet(tmp_path / table / f"{year}.parquet")
+        assert saved["file_id"].to_list() == [f"A001_{year}"]
+
+
 # --- Consumo sob demanda e lote vazio --------------------------------------
 
 
@@ -267,6 +359,24 @@ def test_write_failure_keeps_the_previous_parquet(make_file, tmp_path, fail_writ
         ParquetWriter(iter([make_file(rows=5)]), tmp_path).write_all()
 
     assert pl.read_parquet(path).height == 2
+
+
+@pytest.mark.parametrize("table", RECORD_TABLES)
+def test_record_table_failure_is_logged_and_stops_without_summary(
+    make_file, tmp_path, fail_writing, logs, table
+):
+    error = OSError(28, "No space left on device")
+    target = tmp_path / table / "2024.parquet"
+    fail_writing(str(tmp_path / table), error)
+
+    with pytest.raises(OSError) as raised:
+        ParquetWriter(iter([make_file()]), tmp_path).write_all()
+
+    assert raised.value is error
+    assert not target.exists()
+    (failure,) = messages(logs, logging.WARNING)
+    assert str(target) in failure
+    assert messages(logs, logging.INFO, logging.INFO) == []
 
 
 # --- Resumo ----------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Gravação das observações e dos metadados da estação em Parquet.
+"""Gravação das observações, dos metadados e dos registros da qualidade em Parquet.
 
 Fim da etapa Transform e fronteira com o Load. Saídas, dentro da pasta de
 destino (``data/processed/`` por padrão):
@@ -8,9 +8,11 @@ destino (``data/processed/`` por padrão):
 - ``station_metadata/<ano>.parquet``: metadados e caminho de origem de todos
   os arquivos do lote, uma linha por arquivo, no esquema
   ``STATION_METADATA_SCHEMA``.
+- ``quarantine/<ano>.parquet`` e ``suspects/<ano>.parquet``: valores anulados e
+  valores suspeitos do lote, no esquema ``QUALITY_RECORD_SCHEMA``. São gravados
+  mesmo sem nenhuma linha, para substituir o resultado anterior do ano.
 
-A coluna ``file_id`` liga as duas saídas. A quarentena das linhas rejeitadas
-depende da etapa de qualidade, que ainda não existe.
+A coluna ``file_id`` liga as saídas.
 """
 
 import logging
@@ -22,7 +24,12 @@ from time import perf_counter, process_time
 import polars as pl
 
 from inmet_weather_pipeline.config import DataPaths
-from inmet_weather_pipeline.contracts.records import StationMetadata, TransformedFile
+from inmet_weather_pipeline.contracts.columns import FILE_ID
+from inmet_weather_pipeline.contracts.records import (
+    CheckedFile,
+    StationMetadata,
+    file_id_year,
+)
 from inmet_weather_pipeline.contracts.schema import STATION_METADATA_SCHEMA
 
 
@@ -30,22 +37,22 @@ logger = logging.getLogger(__name__)
 
 
 class ParquetWriter:
-    """Grava em Parquet os arquivos entregues pela Transform.
+    """Grava em Parquet os arquivos entregues pela qualidade.
 
-    Consome um ``TransformedFile`` por vez. As observações são gravadas na
-    hora; os metadados são acumulados e gravados juntos ao fim do lote. Todos
-    os arquivos do lote devem ser do mesmo ano.
+    Consome um ``CheckedFile`` por vez. As observações são gravadas na hora; os
+    metadados, a quarentena e os suspeitos são acumulados e gravados ao fim do
+    lote. Todos os arquivos do lote devem ser do mesmo ano.
     """
 
     def __init__(
         self,
-        files: Iterator[TransformedFile],
+        files: Iterator[CheckedFile],
         destination: Path = DataPaths.processed,
     ) -> None:
         """Guarda o iterador e o destino, sem consumir nem criar pastas.
 
         Args:
-            files: Arquivos entregues pela Transform.
+            files: Arquivos entregues pela qualidade.
             destination: Pasta raiz das saídas.
         """
         self._files = files
@@ -55,12 +62,12 @@ class ParquetWriter:
         """Grava o lote inteiro e registra um resumo INFO ao final.
 
         O resumo traz arquivos, linhas e o tempo e a CPU da própria gravação,
-        sem contar a Transform. A CPU soma todas as threads, então pode passar
-        do tempo.
+        sem contar as etapas anteriores. A CPU soma todas as threads, então
+        pode passar do tempo.
 
         Um lote vazio gera só um aviso. Uma falha de gravação interrompe o
-        lote: os Parquets já gravados ficam no disco, sem a tabela de
-        metadados e sem resumo.
+        lote: os Parquets já gravados ficam no disco, sem resumo e sem as
+        tabelas do ano que ainda não tinham sido gravadas.
 
         Returns:
             Caminhos dos Parquets de observações, na ordem recebida.
@@ -71,7 +78,9 @@ class ParquetWriter:
         """
         written_paths: list[Path] = []
         metadata_frames: list[pl.DataFrame] = []
-        metadata_path: Path | None = None
+        quarantine_frames: list[pl.DataFrame] = []
+        suspect_frames: list[pl.DataFrame] = []
+        year: str | None = None
         row_count = 0
         elapsed = cpu = 0.0
 
@@ -84,14 +93,16 @@ class ParquetWriter:
             written_paths.append(observations_path)
             row_count += file.data.height
 
-            metadata_path = self._station_metadata_path(file)
+            year = file_id_year(file.file_id)
             metadata_frames.append(
                 self._station_metadata_frame(file.file_id, file.metadata, file.path)
             )
+            quarantine_frames.append(file.quarantine)
+            suspect_frames.append(file.suspects)
             elapsed += perf_counter() - start
             cpu += process_time() - cpu_start
 
-        if metadata_path is None:
+        if year is None:
             logger.warning(
                 "Nenhum arquivo para gravar | destino=%s", self._destination
             )
@@ -99,7 +110,12 @@ class ParquetWriter:
 
         start = perf_counter()
         cpu_start = process_time()
-        self._write_atomic(pl.concat(metadata_frames), metadata_path)
+        for name, frames in (
+            ("station_metadata", metadata_frames),
+            ("quarantine", quarantine_frames),
+            ("suspects", suspect_frames),
+        ):
+            self._write_atomic(pl.concat(frames), self._year_table_path(name, year))
         elapsed += perf_counter() - start
         cpu += process_time() - cpu_start
 
@@ -112,24 +128,18 @@ class ParquetWriter:
         )
         return written_paths
 
-    def _observations_path(self, file: TransformedFile) -> Path:
+    def _observations_path(self, file: CheckedFile) -> Path:
         """Calcula o caminho do Parquet de observações de um arquivo.
 
         Usa o nome do CSV, e não o ``file_id``, para que dois CSVs da mesma
         estação e ano não se sobrescrevam.
         """
-        folder = self._destination / "observations" / self._file_year(file)
+        folder = self._destination / "observations" / file_id_year(file.file_id)
         return folder / f"{file.path.stem}.parquet"
 
-    def _station_metadata_path(self, file: TransformedFile) -> Path:
-        """Calcula o caminho do Parquet de metadados do ano do arquivo."""
-        folder = self._destination / "station_metadata"
-        return folder / f"{self._file_year(file)}.parquet"
-
-    @staticmethod
-    def _file_year(file: TransformedFile) -> str:
-        """Extrai o ano do ``file_id``: ``"A001_2024"`` vira ``"2024"``."""
-        return file.file_id.split("_")[1]
+    def _year_table_path(self, name: str, year: str) -> Path:
+        """Calcula o caminho de uma tabela do ano, como ``quarantine/2024.parquet``."""
+        return self._destination / name / f"{year}.parquet"
 
     def _station_metadata_frame(
         self, file_id: str, metadata: StationMetadata, source_path: Path
@@ -145,7 +155,7 @@ class ParquetWriter:
             DataFrame de uma linha, no esquema ``STATION_METADATA_SCHEMA``.
         """
         row = asdict(metadata) | {
-            "file_id": file_id,
+            FILE_ID: file_id,
             "source_path": str(source_path),
         }
         return pl.DataFrame(row, schema=STATION_METADATA_SCHEMA)

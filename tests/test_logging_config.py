@@ -68,6 +68,11 @@ def test_command_logs_the_execution_in_its_own_file(
     write_inmet(year=2024)
     (tmp_path / "data" / "raw").mkdir(parents=True)
     (tmp_path / "data" / "raw" / "inmet").symlink_to(inmet_root)
+    # O process lê os limites de temperatura da raiz de execução.
+    (tmp_path / "reference").mkdir()
+    (tmp_path / "reference" / "temperature_limits.csv").write_text(
+        "station_code,month,years,low,high\nA999,1,5,20.00,30.00\n"
+    )
 
     subprocess.run(
         [sys.executable, "-B", "-m", f"inmet_weather_pipeline.{command}", "2024"],
