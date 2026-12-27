@@ -15,15 +15,17 @@ flowchart LR
     dl --> raw["CSVs INMET<br/>data/raw/inmet/"]
     raw --> ext["Extract<br/>InmetExtractor"]
     ext --> trf["Transform: tipos<br/>InmetTransformer"]
-    trf --> qa["Transform: qualidade<br/>(planejada)"]
+    trf --> qa["Transform: qualidade<br/>QualityChecker"]
     qa --> pq["ParquetWriter<br/>data/processed/"]
     pq --> load["Load<br/>psycopg 3 + COPY"]
     load --> pg["PostgreSQL"]
 
     classDef done fill:#065f46,stroke:#10b981,color:#ecfdf5;
+    classDef wip fill:#78350f,stroke:#f59e0b,color:#fffbeb;
     classDef plan fill:#0f172a,stroke:#38bdf8,stroke-dasharray:5 4,color:#e2e8f0;
     class dl,ext,trf,pq done;
-    class qa,load,pg plan;
+    class qa wip;
+    class load,pg plan;
 ```
 
 | Etapa | Estado | Responsabilidade |
@@ -31,8 +33,8 @@ flowchart LR
 | **0. Download** | Implementada | Obtenção dos ZIPs anuais do portal (`InmetDownloader`), um ano por vez, com retomada após interrupção e extração dos CSVs em `data/raw/inmet/<ano>/`. |
 | **1. Extract** | Implementada | Descoberta anual de CSVs (`find_csv_paths`), validação estrutural e de código WMO, leitura sob demanda (`InmetExtractor`) e resumo de execução no log. |
 | **2a. Transform — Tipos e esquema** | Implementada | Padronização dos perfis históricos (2000–2015 e 2020+), tipagem Polars (`OUTPUT_SCHEMA`), `observed_at` em UTC, metadados tipados (`StationMetadata`), linhagem (`file_id`) e resumo de execução no log. |
-| **2b. Transform — Qualidade** | Planejada | Limites físicos por variável, ajuste de escala da radiação, quarentena e vínculo com linha de origem. |
-| **2c. Transform — Parquet** | Implementada | Gravação atômica (`ParquetWriter`) de observações por arquivo e metadados consolidados por ano em `data/processed/`, com resumo de execução no log. |
+| **2b. Transform — Qualidade** | Parcial | Anula os valores fisicamente impossíveis e registra os suspeitos (`QualityChecker`), com o valor original e a regra de cada um. Falta a radiação fora de escala. |
+| **2c. Transform — Parquet** | Implementada | Gravação atômica (`ParquetWriter`) de observações por arquivo e, por ano, de metadados, quarentena e suspeitos em `data/processed/`, com resumo de execução no log. |
 | **3. Modelagem SQL** | Arquitetura definida | Esquemas `core` (`stations`, `source_files`, `observations`) e `analytics` (views), restrições e migrações versionadas. |
 | **4. Load** | Planejada | Carga transacional e idempotente de `data/processed/` para o PostgreSQL via `psycopg 3` (`COPY`). |
 | **5. Integração e Observabilidade** | Parcial | Tempo, CPU, RAM e desfecho de cada execução já vão para o log. Faltam coleta automática, CLI local unificada, Docker Compose para o PostgreSQL, CI e métricas de vazão e qualidade. |
@@ -53,7 +55,7 @@ Requer **Python 3.14** e **[uv](https://docs.astral.sh/uv/)**.
    uv run --locked python -m inmet_weather_pipeline.download 2005 2024
    ```
 
-3. Processe os anos baixados (Extract → Transform → Parquet), sem acessar a rede:
+3. Processe os anos baixados (Extract → Transform → qualidade → Parquet), sem acessar a rede:
 
    ```bash
    uv run --locked python -m inmet_weather_pipeline.process 2005 2024
@@ -64,7 +66,13 @@ Sem informar anos, `download` busca de 2000 até o ano atual (cerca de 1,8 GB de
 - **Interrupção:** se o download parar no meio, rode o mesmo comando; ele continua de onde parou. O que está incompleto fica em `data/raw/inmet/.download/`, e a pasta do ano só aparece quando está completa.
 - **Anos já baixados** não são baixados nem alterados. O INMET atualiza o ano corrente ao longo do ano; para renová-lo, apague `data/raw/inmet/<ano>/` e `data/processed/observations/<ano>/`, baixe e processe de novo. Sem apagar a segunda, Parquets antigos podem sobrar, porque o nome deles inclui a data final do CSV.
 - **Reprocessar** um ano substitui os Parquets dos mesmos arquivos.
-- **Logs:** cada comando grava no próprio arquivo, `logs/download.log` ou `logs/process.log`. Não rode o mesmo comando duas vezes ao mesmo tempo.
+- **Limites de temperatura:** o `process` lê `reference/temperature_limits.csv`, versionado no repositório, e para com erro se ele não existir. Para gerar a tabela de novo, a partir de todos os anos já processados:
+
+  ```bash
+  uv run --locked python -m inmet_weather_pipeline.build_temperature_limits
+  ```
+
+- **Logs:** cada comando grava no próprio arquivo, como `logs/download.log`, `logs/process.log` e `logs/temperature_limits.log`. Não rode o mesmo comando duas vezes ao mesmo tempo.
 
 As mesmas etapas podem ser usadas em código:
 
@@ -93,7 +101,8 @@ O pipeline opera **sob demanda**: cada CSV é lido, validado, transformado e per
 | `InmetDownloader` | ZIPs anuais do portal do INMET | CSVs em `data/raw/inmet/<ano>/` e `Iterator[int]` com os anos disponíveis | Falhas de rede e ZIP inválido têm até 5 tentativas; ano não publicado (404) tem só uma. Em ambos, o ano é pulado com `warning` e o lote segue. Erros de disco interrompem o lote. |
 | `InmetExtractor` | CSVs Latin-1 (`;`) em `data/raw/inmet/<ano>/` | `Iterator[InmetFileRecord]` (texto bruto) | Erros recuperáveis (nome, data, estrutura, WMO divergente) geram `warning` e o lote segue; pasta ausente/vazia falha explicitamente. |
 | `InmetTransformer` | `Iterator[InmetFileRecord]` | `Iterator[TransformedFile]` (`pl.DataFrame` + `StationMetadata`) | Esquema fora da spec (`InvalidInmetSchemaError`) pula o arquivo com `warning`; valores inválidos viram `null` com `warning`; `-9999` e `""` viram `null` sem log. |
-| `ParquetWriter` | `Iterator[TransformedFile]` | Parquets em `data/processed/` | Escrita atômica (`.parquet.tmp` → `.parquet`); falhas de I/O interrompem o lote com `error` no log sem deixar arquivos parciais. |
+| `QualityChecker` | `Iterator[TransformedFile]` | `Iterator[CheckedFile]` (observações limpas, quarentena e suspeitos) | Nenhuma linha é removida: valor impossível vira `null` e vai para a quarentena; valor suspeito fica e é registrado à parte. |
+| `ParquetWriter` | `Iterator[CheckedFile]` | Parquets em `data/processed/` | Escrita atômica (`.parquet.tmp` → `.parquet`); falhas de I/O interrompem o lote com `error` no log sem deixar arquivos parciais. |
 
 ### Resumos de execução
 
@@ -101,11 +110,12 @@ Ao fim de um lote completo, cada etapa registra um resumo `INFO`, e `process_yea
 
 ```text
 Execução iniciada | comando=process | anos=1
-Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=4.0s | cpu=4.0s
-Transformação concluída | arquivos=446 | tempo=17.6s | cpu=31.2s
-Gravação concluída | arquivos=446 | linhas=3844440 | tempo=1.6s | cpu=5.7s
-Ano processado | ano=2010 | arquivos=446 | tempo=23.7s | cpu=41.5s | uso_cpu=175% | pico_ram=156MB
-Execução concluída | comando=process | anos=1 | tempo=23.7s | cpu=41.5s | pico_ram=156MB
+Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=4.5s | cpu=4.3s
+Transformação concluída | arquivos=446 | tempo=18.1s | cpu=32.1s
+Qualidade concluída | arquivos=446 | anulados=0 | suspeitos=92 | gust_below_wind=20 | gust_isolated_peak=5 | min_above_max=4 | temp_outlier=63 | tempo=10.2s | cpu=32.2s
+Gravação concluída | arquivos=446 | linhas=3844440 | tempo=1.0s | cpu=5.4s
+Ano processado | ano=2010 | arquivos=446 | tempo=34.5s | cpu=74.8s | uso_cpu=217% | pico_ram=181MB
+Execução concluída | comando=process | anos=1 | tempo=34.5s | cpu=74.8s | pico_ram=181MB
 ```
 
 | Campo | Significado |
@@ -113,6 +123,7 @@ Execução concluída | comando=process | anos=1 | tempo=23.7s | cpu=41.5s | pic
 | `tempo` | Nas etapas, só o trabalho da própria etapa, sem a espera pelas outras. No ano e na execução, o tempo total. |
 | `cpu` | Tempo de processador somado de todas as threads; pode passar do `tempo`. |
 | `uso_cpu` | `cpu / tempo`. 100% equivale a um núcleo. |
+| `anulados`, `suspeitos` | Registros da quarentena e dos suspeitos, seguidos da contagem por regra. |
 | `pico_ram` | Maior uso de RAM desde o início do processo, só no Linux (inclui WSL). |
 
 A execução que não termina fica identificada: Ctrl+C gera `WARNING` (`Execução interrompida pelo usuário`) e um erro gera `ERROR` (`Execução falhou`, com o traceback). Se o processo for morto, só a linha de início aparece. Em nenhum desses casos sai o resumo do ano em andamento.
@@ -127,6 +138,22 @@ grep -h "Ano processado" logs/*.log* | sed 's/.*Ano processado | //' | column -t
 
 - **`observations/<ano>/<nome_do_csv>.parquet`** (`OUTPUT_SCHEMA`): 20 colunas — `station_code` (`String`), `file_id` (`String`), `observed_at` (`Datetime` UTC) e 17 medições meteorológicas (`Float32`, com umidades e `wind_dir` em `Int16` via arredondamento `half_to_even`). A chave natural da observação é `(station_code, observed_at)`.
 - **`station_metadata/<ano>.parquet`** (`STATION_METADATA_SCHEMA`): uma linha por CSV processado (sem deduplicação entre anos), contendo `station_code`, `region`, `uf`, `name`, `latitude`, `longitude`, `altitude`, `founded_on`, `file_id` e `source_path`.
+- **`quarantine/<ano>.parquet`** e **`suspects/<ano>.parquet`** (`QUALITY_RECORD_SCHEMA`): uma linha por valor e regra, com `file_id`, `observed_at`, `variable`, `value` (original) e `rule`. São gravados mesmo sem nenhum registro.
+
+### Regras da qualidade
+
+| `rule` | Destino | Condição |
+| --- | --- | --- |
+| `out_of_range` | Quarentena | Valor fora da faixa física da variável, como umidade fora de 0 a 100% ou vento acima de 75 m/s |
+| `gust_isolated_peak` | Suspeitos | Rajada de 25 m/s ou mais, sem chuva por perto e com rajadas vizinhas abaixo de 10 m/s |
+| `gust_extreme` | Suspeitos | Rajada acima de 50 m/s |
+| `min_above_max` | Suspeitos | Mínima maior que a máxima na mesma hora |
+| `gust_below_wind` | Suspeitos | Rajada menor que o vento médio na mesma hora |
+| `temp_outlier` | Suspeitos | Temperatura mais de 7 °C além do extremo típico da estação no mês |
+| `radiation_scale` | Quarentena | Ainda não implementada: radiação em período fora de escala |
+
+> [!WARNING]
+> Entre 2002 e 2011, a radiação de 28 estações está fora de escala em parte dos meses, em muitos casos cerca de 12 vezes acima do normal. Enquanto `radiation_scale` não existir, esses valores continuam nas observações.
 
 ## Testes
 
@@ -138,14 +165,14 @@ uv run --locked pytest -q
 
 - `tests/download/`: iteração por ano, retomada, ZIP corrompido, falhas de rede e de disco, contra um servidor HTTP local que simula o portal.
 - `tests/extract/`: descoberta anual, leitura sob demanda, perfis históricos (2000, 2010, 2024), validações estruturais, monitoramento (`INFO`) e duplicatas de estação/ano.
-- `tests/transform/`: tipagem e padronização nos perfis históricos (`InmetTransformer`), metadados da estação, regras de nulos/conversão, escrita atômica e falhas de gravação (`ParquetWriter`) e resumos de execução.
+- `tests/transform/`: tipagem e padronização nos perfis históricos (`InmetTransformer`), metadados da estação, regras de nulos/conversão, regras da qualidade (`QualityChecker`), tabela de limites de temperatura, escrita atômica e falhas de gravação (`ParquetWriter`) e resumos de execução.
 - `tests/test_process.py`: processamento de um ano, do CSV ao Parquet, resumo do ano e linha de comando.
 - `tests/test_monitoring.py` e `tests/test_logging_config.py`: início, fim, erro e Ctrl+C de uma execução, CPU e pico de RAM, e arquivo de log de cada comando.
 
 ## Escopo e decisões em aberto
 
 - **Escopo operacional:** execução local via `uv`, com Docker Compose previsto apenas para o PostgreSQL. Análises exploratórias, modelos de ML e dashboards ficam em projetos consumidores externos.
-- **Em aberto:** critérios de qualidade e escala de radiação por ano (etapa 2b), pasta/esquema de quarentena, estratégia de conflitos na carga (`ON CONFLICT` vs. `DELETE` + `INSERT` por arquivo) e definição de dia (UTC vs. horário local) nas agregações analíticas.
+- **Em aberto:** detalhes da detecção da radiação fora de escala, tratamento da radiação alta à noite e do sensor zerado, estratégia de conflitos na carga (`ON CONFLICT` vs. `DELETE` + `INSERT` por arquivo) e definição de dia (UTC vs. horário local) nas agregações analíticas.
 
 ## Estrutura do projeto
 
@@ -153,18 +180,21 @@ uv run --locked pytest -q
 inmet_weather_pipeline/
 ├── data/
 │   ├── raw/inmet/<ano>/          # CSVs originais do INMET (imutáveis)
-│   └── processed/                # Parquets gerados (observations/ e station_metadata/)
+│   └── processed/                # Parquets: observations/, station_metadata/, quarantine/ e suspects/
 ├── logs/                         # Logs rotativos, um arquivo por comando
+├── reference/                    # Limites de temperatura por estação e mês (versionado)
 ├── src/inmet_weather_pipeline/
 │   ├── config.py                 # Caminhos padrão (DataPaths)
 │   ├── exceptions.py             # Exceções de domínio
 │   ├── logging_config.py         # Configuração de logging rotativo
 │   ├── monitoring.py             # Início, fim, CPU e RAM de cada execução
-│   ├── process.py                # Comando que encadeia Extract, Transform e Parquet
-│   ├── contracts/                # Col/SOURCE_LABELS, dataclasses e schemas Polars
+│   ├── process.py                # Comando que encadeia Extract, Transform, qualidade e Parquet
+│   ├── build_temperature_limits.py  # Comando que gera a tabela de reference/
+│   ├── contracts/                # Colunas e chaves, registros, schemas Polars e nomes das regras
 │   ├── download/                 # Download dos ZIPs anuais (downloader.py) e seu comando
 │   ├── extract/                  # Descoberta (discovery.py) e leitura (extractor.py)
 │   └── transform/                # Tipagem (transformer.py) e saída Parquet (parquet_writer.py)
+│       └── quality/              # Verificação (checker.py), regras (rules.py) e limites
 ├── tests/                        # Suíte pytest espelhando src/
 ├── pyproject.toml
 └── uv.lock
