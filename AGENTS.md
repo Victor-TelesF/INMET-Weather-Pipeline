@@ -34,7 +34,7 @@ já estejam implementadas.
 | `src/inmet_weather_pipeline/download/` | Etapa Download, anterior e independente do Extract: baixa os ZIPs anuais do INMET e extrai os CSVs em `data/raw/inmet/<ano>/` (`InmetDownloader`, em `downloader.py`). O incompleto fica em `data/raw/inmet/.download/`. Comando: `python -m inmet_weather_pipeline.download [ano ...]`. |
 | `src/inmet_weather_pipeline/extract/` | Etapa Extract: descoberta dos CSVs do ano (`find_csv_paths`, em `discovery.py`) e leitura e validação estrutural (`InmetExtractor`, em `extractor.py`). A raiz dos CSVs pode ser informada em `source`. |
 | `src/inmet_weather_pipeline/transform/` | Etapa Transform: tipos e esquema (`InmetTransformer`, em `transformer.py`) e gravação em Parquet (`ParquetWriter`, em `parquet_writer.py`). A carga ainda não existe. |
-| `src/inmet_weather_pipeline/transform/quality/` | Qualidade, entre a tipagem e a gravação, só em memória: verificação (`QualityChecker`, em `checker.py`), limites e margens (`rules.py`) e leitura da tabela de temperatura (`temperature_limits.py`). A radiação fora de escala ainda não está implementada. |
+| `src/inmet_weather_pipeline/transform/quality/` | Qualidade, entre a tipagem e a gravação, só em memória: verificação (`QualityChecker`, em `checker.py`), limites e margens (`rules.py`), detecção da radiação fora de escala (`radiation.py`) e leitura da tabela de temperatura (`temperature_limits.py`). |
 | `src/inmet_weather_pipeline/build_temperature_limits.py` | Comando que gera `reference/temperature_limits.csv` a partir de todos os anos processados. Não faz parte do `process`. |
 | `src/inmet_weather_pipeline/process.py` | Encadeia Extract, Transform, qualidade e `ParquetWriter` para os anos já baixados, sem rede. É o único módulo que importa mais de uma etapa. Comando: `python -m inmet_weather_pipeline.process [ano ...]`. |
 | `src/inmet_weather_pipeline/contracts/` | Contratos de dados entre as etapas: colunas (`Col`, `SOURCE_LABELS` e as chaves `STATION_CODE`, `FILE_ID` e `OBSERVED_AT`, em `columns.py`), registros e formato do `file_id` (`InmetFileRecord`, `StationMetadata`, `TransformedFile`, `CheckedFile`, em `records.py`), esquemas gravados e nomes das regras da qualidade (`OUTPUT_SCHEMA`, `QUALITY_RECORD_SCHEMA`, `Rule`, em `schema.py`). Entra aqui o que duas etapas compartilham ou o que é gravado para outra ler. |
@@ -61,8 +61,8 @@ Transform fica em `planning/`. Ao revisar, trate os dois como mais fontes a
 comparar com testes e código, e registre divergências em vez de corrigi-las
 sem pedido.
 
-O download, a Transform de tipos e esquema, a qualidade (menos a radiação) e a
-gravação em Parquet já existem e seguem o mesmo fluxo de revisão. Modelagem SQL e
+O download, a Transform de tipos e esquema, a qualidade e a gravação em
+Parquet já existem e seguem o mesmo fluxo de revisão. Modelagem SQL e
 carga também seguirão quando forem implementadas. Não crie uma camada nova durante a
 revisão de outra.
 
@@ -140,6 +140,8 @@ Use como checklist de investigação, não como decisões já aprovadas:
   Não mude um limite sem decisão do autor.
 - `QualityChecker` vê um arquivo por vez; regras que olham horas vizinhas não
   enxergam a virada do ano.
+- A radiação fora de escala é anulada por período, com a noite junto, e exige a
+  latitude e a longitude da estação; sem elas, a regra não roda.
 
 ## Classificação das falhas
 
