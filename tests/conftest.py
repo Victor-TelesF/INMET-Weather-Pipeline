@@ -139,7 +139,10 @@ def clock(monkeypatch):
     fake = FakeClock()
     # O passo diferente revela uma troca entre tempo e CPU no resumo.
     fake.cpu = FakeClock(step=10)
-    for module in ("extract.extractor", "transform.transformer", "transform.parquet_writer"):
+    for module in (
+        "extract.extractor", "transform.transformer", "transform.quality.checker",
+        "transform.parquet_writer",
+    ):
         monkeypatch.setattr(f"inmet_weather_pipeline.{module}.perf_counter", fake)
         monkeypatch.setattr(f"inmet_weather_pipeline.{module}.process_time", fake.cpu)
     return fake
