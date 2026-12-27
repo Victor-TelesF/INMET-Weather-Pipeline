@@ -21,10 +21,8 @@ flowchart LR
     load --> pg["PostgreSQL"]
 
     classDef done fill:#065f46,stroke:#10b981,color:#ecfdf5;
-    classDef wip fill:#78350f,stroke:#f59e0b,color:#fffbeb;
     classDef plan fill:#0f172a,stroke:#38bdf8,stroke-dasharray:5 4,color:#e2e8f0;
-    class dl,ext,trf,pq done;
-    class qa wip;
+    class dl,ext,trf,qa,pq done;
     class load,pg plan;
 ```
 
@@ -33,7 +31,7 @@ flowchart LR
 | **0. Download** | Implementada | Obtenção dos ZIPs anuais do portal (`InmetDownloader`), um ano por vez, com retomada após interrupção e extração dos CSVs em `data/raw/inmet/<ano>/`. |
 | **1. Extract** | Implementada | Descoberta anual de CSVs (`find_csv_paths`), validação estrutural e de código WMO, leitura sob demanda (`InmetExtractor`) e resumo de execução no log. |
 | **2a. Transform — Tipos e esquema** | Implementada | Padronização dos perfis históricos (2000–2015 e 2020+), tipagem Polars (`OUTPUT_SCHEMA`), `observed_at` em UTC, metadados tipados (`StationMetadata`), linhagem (`file_id`) e resumo de execução no log. |
-| **2b. Transform — Qualidade** | Parcial | Anula os valores fisicamente impossíveis e registra os suspeitos (`QualityChecker`), com o valor original e a regra de cada um. Falta a radiação fora de escala. |
+| **2b. Transform — Qualidade** | Implementada | Anula os valores fisicamente impossíveis e a radiação fora de escala e registra os suspeitos (`QualityChecker`), com o valor original e a regra de cada um. |
 | **2c. Transform — Parquet** | Implementada | Gravação atômica (`ParquetWriter`) de observações por arquivo e, por ano, de metadados, quarentena e suspeitos em `data/processed/`, com resumo de execução no log. |
 | **3. Modelagem SQL** | Arquitetura definida | Esquemas `core` (`stations`, `source_files`, `observations`) e `analytics` (views), restrições e migrações versionadas. |
 | **4. Load** | Planejada | Carga transacional e idempotente de `data/processed/` para o PostgreSQL via `psycopg 3` (`COPY`). |
@@ -110,12 +108,12 @@ Ao fim de um lote completo, cada etapa registra um resumo `INFO`, e `process_yea
 
 ```text
 Execução iniciada | comando=process | anos=1
-Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=4.5s | cpu=4.3s
-Transformação concluída | arquivos=446 | tempo=18.1s | cpu=32.1s
-Qualidade concluída | arquivos=446 | anulados=0 | suspeitos=92 | gust_below_wind=20 | gust_isolated_peak=5 | min_above_max=4 | temp_outlier=63 | tempo=10.2s | cpu=32.2s
-Gravação concluída | arquivos=446 | linhas=3844440 | tempo=1.0s | cpu=5.4s
-Ano processado | ano=2010 | arquivos=446 | tempo=34.5s | cpu=74.8s | uso_cpu=217% | pico_ram=181MB
-Execução concluída | comando=process | anos=1 | tempo=34.5s | cpu=74.8s | pico_ram=181MB
+Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=4.5s | cpu=4.5s
+Transformação concluída | arquivos=446 | tempo=18.6s | cpu=32.7s
+Qualidade concluída | arquivos=446 | anulados=14088 | suspeitos=92 | gust_below_wind=20 | gust_isolated_peak=5 | min_above_max=4 | radiation_scale=14088 | temp_outlier=63 | tempo=17.2s | cpu=55.7s
+Gravação concluída | arquivos=446 | linhas=3844440 | tempo=1.1s | cpu=5.4s
+Ano processado | ano=2010 | arquivos=446 | tempo=42.1s | cpu=99.2s | uso_cpu=236% | pico_ram=185MB
+Execução concluída | comando=process | anos=1 | tempo=42.1s | cpu=99.2s | pico_ram=185MB
 ```
 
 | Campo | Significado |
@@ -150,10 +148,9 @@ grep -h "Ano processado" logs/*.log* | sed 's/.*Ano processado | //' | column -t
 | `min_above_max` | Suspeitos | Mínima maior que a máxima na mesma hora |
 | `gust_below_wind` | Suspeitos | Rajada menor que o vento médio na mesma hora |
 | `temp_outlier` | Suspeitos | Temperatura mais de 7 °C além do extremo típico da estação no mês |
-| `radiation_scale` | Quarentena | Ainda não implementada: radiação em período fora de escala |
+| `radiation_scale` | Quarentena | Radiação em período fora de escala, detectado pela posição do sol |
 
-> [!WARNING]
-> Entre 2002 e 2011, a radiação de 28 estações está fora de escala em parte dos meses, em muitos casos cerca de 12 vezes acima do normal. Enquanto `radiation_scale` não existir, esses valores continuam nas observações.
+A radiação é comparada com o máximo teórico para a posição do sol, por estação e mês. De 2002 a 2011, 28 estações têm períodos fora de escala, em muitos casos cerca de 12 vezes acima do normal; a radiação do período inteiro é anulada, e os originais ficam na quarentena. Como a regra vê um arquivo por vez, alguns dias isolados ou na virada do ano podem escapar.
 
 ## Testes
 
@@ -165,14 +162,14 @@ uv run --locked pytest -q
 
 - `tests/download/`: iteração por ano, retomada, ZIP corrompido, falhas de rede e de disco, contra um servidor HTTP local que simula o portal.
 - `tests/extract/`: descoberta anual, leitura sob demanda, perfis históricos (2000, 2010, 2024), validações estruturais, monitoramento (`INFO`) e duplicatas de estação/ano.
-- `tests/transform/`: tipagem e padronização nos perfis históricos (`InmetTransformer`), metadados da estação, regras de nulos/conversão, regras da qualidade (`QualityChecker`), tabela de limites de temperatura, escrita atômica e falhas de gravação (`ParquetWriter`) e resumos de execução.
+- `tests/transform/`: tipagem e padronização nos perfis históricos (`InmetTransformer`), metadados da estação, regras de nulos/conversão, regras da qualidade (`QualityChecker`), radiação fora de escala, tabela de limites de temperatura, escrita atômica e falhas de gravação (`ParquetWriter`) e resumos de execução.
 - `tests/test_process.py`: processamento de um ano, do CSV ao Parquet, resumo do ano e linha de comando.
 - `tests/test_monitoring.py` e `tests/test_logging_config.py`: início, fim, erro e Ctrl+C de uma execução, CPU e pico de RAM, e arquivo de log de cada comando.
 
 ## Escopo e decisões em aberto
 
 - **Escopo operacional:** execução local via `uv`, com Docker Compose previsto apenas para o PostgreSQL. Análises exploratórias, modelos de ML e dashboards ficam em projetos consumidores externos.
-- **Em aberto:** detalhes da detecção da radiação fora de escala, tratamento da radiação alta à noite e do sensor zerado, estratégia de conflitos na carga (`ON CONFLICT` vs. `DELETE` + `INSERT` por arquivo) e definição de dia (UTC vs. horário local) nas agregações analíticas.
+- **Em aberto:** tratamento da radiação alta à noite e do sensor zerado, estratégia de conflitos na carga (`ON CONFLICT` vs. `DELETE` + `INSERT` por arquivo) e definição de dia (UTC vs. horário local) nas agregações analíticas.
 
 ## Estrutura do projeto
 
@@ -194,7 +191,7 @@ inmet_weather_pipeline/
 │   ├── download/                 # Download dos ZIPs anuais (downloader.py) e seu comando
 │   ├── extract/                  # Descoberta (discovery.py) e leitura (extractor.py)
 │   └── transform/                # Tipagem (transformer.py) e saída Parquet (parquet_writer.py)
-│       └── quality/              # Verificação (checker.py), regras (rules.py) e limites
+│       └── quality/              # Verificação (checker.py), regras (rules.py), radiação e limites
 ├── tests/                        # Suíte pytest espelhando src/
 ├── pyproject.toml
 └── uv.lock
