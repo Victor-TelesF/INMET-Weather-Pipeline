@@ -1,7 +1,7 @@
 """Regras da qualidade: limites e pares comparados pelo ``QualityChecker``.
 
-Só declara valores; quem aplica as regras é ``checker.py``, e os nomes delas ficam
-em ``contracts/schema.py``. As decisões e o motivo de cada limite estão em
+Só declara valores; quem aplica as regras é ``checker.py``, com a detecção da
+radiação em ``radiation.py``, e os nomes delas ficam em ``contracts/schema.py``. As decisões e o motivo de cada limite estão em
 ``planning/04-transform-quality.md``.
 """
 
@@ -65,3 +65,31 @@ TEMPERATURES: tuple[Col, ...] = (Col.temp, Col.temp_max, Col.temp_min)
 TEMPERATURE_MARGIN = 7.0
 TEMPERATURE_MIN_YEARS = 3
 TEMPERATURE_MIN_HOURS = 480
+
+
+# Radiação fora de escala
+
+# Energia (kJ/m²) recebida em uma hora no topo da atmosfera, usada como máximo
+# teórico. Acima de ``DAYLIGHT`` a hora entra na comparação; acima de
+# ``STRONG_SUN`` ela é o meio do dia.
+DAYLIGHT = 200.0
+STRONG_SUN = 3000.0
+
+# Um mês só é avaliado com pelo menos este número de horas de sol medidas.
+RADIATION_MIN_HOURS = 10
+
+# Razão entre a radiação medida e o máximo teórico das mesmas horas. O mês é
+# fora de escala acima de ``RADIATION_RATIO``. Acima de ``RADIATION_RATIO_SURE``,
+# mesmo com a noite alta. Acima de ``RADIATION_RATIO_HIDDEN``, só com o meio do
+# dia nulo.
+RADIATION_RATIO = 1.5
+RADIATION_RATIO_SURE = 2.0
+RADIATION_RATIO_HIDDEN = 1.0
+
+# A noite é baixa quando a mediana (kJ/m²) não passa de ``RADIATION_NIGHT``.
+RADIATION_NIGHT = 100.0
+
+# Se nenhum valor do mês passa de ``RADIATION_VISIBLE`` (kJ/m²), o meio do dia
+# precisa estar nulo em pelo menos ``RADIATION_NOON_MISSING`` das horas.
+RADIATION_VISIBLE = 6000.0
+RADIATION_NOON_MISSING = 0.9
