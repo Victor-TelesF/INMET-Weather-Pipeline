@@ -30,18 +30,21 @@ já estejam implementadas.
 | Caminho | Papel |
 | --- | --- |
 | `README.md` | Documentação do projeto: pipeline e estado das etapas, uso, contratos da Extract v1 e da Transform, resumo da suíte, decisões em aberto e estrutura. Pode estar desatualizado em relação ao código. |
-| `PLANNING.md` | Documento de trabalho do autor, não rastreado pelo git: plano do pipeline, contratos por método da Transform, decisões confirmadas e pendentes. Mantenha-o em dia quando o autor decidir algo; pode divergir do código. |
+| `PLANNING.md` e `planning/` | Documentos de trabalho do autor, não rastreados pelo git: `PLANNING.md` é a visão geral, `planning/` tem um arquivo por camada, com decisões confirmadas e pendentes, e `planning/next-steps/` traz os próximos passos em ordem. Mantenha-o em dia quando o autor decidir algo; pode divergir do código. |
 | `src/inmet_weather_pipeline/download/` | Etapa Download, anterior e independente do Extract: baixa os ZIPs anuais do INMET e extrai os CSVs em `data/raw/inmet/<ano>/` (`InmetDownloader`, em `downloader.py`). O incompleto fica em `data/raw/inmet/.download/`. Comando: `python -m inmet_weather_pipeline.download [ano ...]`. |
 | `src/inmet_weather_pipeline/extract/` | Etapa Extract: descoberta dos CSVs do ano (`find_csv_paths`, em `discovery.py`) e leitura e validação estrutural (`InmetExtractor`, em `extractor.py`). A raiz dos CSVs pode ser informada em `source`. |
-| `src/inmet_weather_pipeline/transform/` | Etapa Transform: tipos e esquema (`InmetTransformer`, em `transformer.py`) e gravação em Parquet (`ParquetWriter`, em `parquet_writer.py`). A qualidade ainda não está implementada, e a carga ainda não existe. |
-| `src/inmet_weather_pipeline/process.py` | Encadeia Extract, Transform e `ParquetWriter` para os anos já baixados, sem rede. É o único módulo que importa mais de uma etapa. Comando: `python -m inmet_weather_pipeline.process [ano ...]`. |
-| `src/inmet_weather_pipeline/contracts/` | Contratos de dados entre as etapas: colunas (`Col` e `SOURCE_LABELS`, em `columns.py`), registros (`InmetFileRecord`, `StationMetadata`, `TransformedFile`, em `records.py`) e esquema de saída da Transform (`OUTPUT_SCHEMA`, em `schema.py`). |
+| `src/inmet_weather_pipeline/transform/` | Etapa Transform: tipos e esquema (`InmetTransformer`, em `transformer.py`) e gravação em Parquet (`ParquetWriter`, em `parquet_writer.py`). A carga ainda não existe. |
+| `src/inmet_weather_pipeline/transform/quality/` | Qualidade, entre a tipagem e a gravação, só em memória: verificação (`QualityChecker`, em `checker.py`), limites e margens (`rules.py`) e leitura da tabela de temperatura (`temperature_limits.py`). A radiação fora de escala ainda não está implementada. |
+| `src/inmet_weather_pipeline/build_temperature_limits.py` | Comando que gera `reference/temperature_limits.csv` a partir de todos os anos processados. Não faz parte do `process`. |
+| `src/inmet_weather_pipeline/process.py` | Encadeia Extract, Transform, qualidade e `ParquetWriter` para os anos já baixados, sem rede. É o único módulo que importa mais de uma etapa. Comando: `python -m inmet_weather_pipeline.process [ano ...]`. |
+| `src/inmet_weather_pipeline/contracts/` | Contratos de dados entre as etapas: colunas (`Col`, `SOURCE_LABELS` e as chaves `STATION_CODE`, `FILE_ID` e `OBSERVED_AT`, em `columns.py`), registros e formato do `file_id` (`InmetFileRecord`, `StationMetadata`, `TransformedFile`, `CheckedFile`, em `records.py`), esquemas gravados e nomes das regras da qualidade (`OUTPUT_SCHEMA`, `QUALITY_RECORD_SCHEMA`, `Rule`, em `schema.py`). Entra aqui o que duas etapas compartilham ou o que é gravado para outra ler. |
 | `src/inmet_weather_pipeline/config.py` | Caminhos de dados e de logs (`DataPaths`), relativos à raiz do repositório. |
 | `src/inmet_weather_pipeline/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
 | `src/inmet_weather_pipeline/logging_config.py` | Configuração de logging (`configure_logging`). |
-| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform e o `ParquetWriter`. `tests/test_process.py` cobre o `process.py`. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
+| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform, a qualidade, a tabela de limites e o `ParquetWriter`. `tests/test_process.py` cobre o `process.py`. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
 | `exploration/` | Scripts de exploração do autor, convertidos dos antigos notebooks e ignorados pelo git. São registros históricos: podem usar API antiga ou pacotes não instalados. Não execute nem altere sem pedido. |
 | `main.py` | Script do autor que baixa os anos que faltam e processa todos. |
+| `reference/` | Tabelas versionadas usadas pelo pipeline: `temperature_limits.csv`, exigida pelo `process`. Não regenere sem pedido. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
 | `data/processed/` | Destino dos dados processados; não regenere durante auditoria. |
 | `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
@@ -54,13 +57,13 @@ em `SOURCE_LABELS` e só são usados na padronização da Transform.
 
 Não há pasta `docs/` nem `tests/README.md`: contratos, decisões em aberto e
 resumo da suíte ficam nas seções do `README.md`, e o plano detalhado da
-Transform fica no `PLANNING.md`. Ao revisar, trate os dois como mais fontes a
+Transform fica em `planning/`. Ao revisar, trate os dois como mais fontes a
 comparar com testes e código, e registre divergências em vez de corrigi-las
 sem pedido.
 
-O download, a Transform de tipos e esquema e a gravação em Parquet já existem e
-seguem o mesmo fluxo de revisão. Qualidade, modelagem SQL e carga também
-seguirão quando forem implementadas. Não crie uma camada nova durante a
+O download, a Transform de tipos e esquema, a qualidade (menos a radiação) e a
+gravação em Parquet já existem e seguem o mesmo fluxo de revisão. Modelagem SQL e
+carga também seguirão quando forem implementadas. Não crie uma camada nova durante a
 revisão de outra.
 
 ## Etapa 1 — revisão da camada
@@ -125,6 +128,18 @@ Use como checklist de investigação, não como decisões já aprovadas:
   outras etapas.
 - Metadados são lidos pela posição e não são deduplicados; não invente regra
   de prevalência entre anos da mesma estação.
+
+### Pontos de atenção na qualidade INMET
+
+- Valor impossível vira nulo e vai para a quarentena; valor suspeito fica nas
+  observações e só é registrado. Nenhuma linha é removida.
+- Confira que todo valor anulado tem registro com o original e a regra, e que um
+  valor impossível não aparece também como suspeito.
+- Valor que já chega nulo não é registrado, e `0` é medição válida.
+- Os limites e o motivo de cada um estão em `planning/04-transform-quality.md`.
+  Não mude um limite sem decisão do autor.
+- `QualityChecker` vê um arquivo por vez; regras que olham horas vizinhas não
+  enxergam a virada do ano.
 
 ## Classificação das falhas
 
