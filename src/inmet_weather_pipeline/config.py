@@ -15,8 +15,11 @@ class DataPaths:
         inmet: Raiz dos CSVs brutos, organizados em subpastas por ano.
         processed: Destino previsto para as saídas intermediárias.
         logs: Pasta dos arquivos de log.
+        temperature_limits: Limites de temperatura por estação e mês, versionados
+            no git.
     """
 
     inmet: Path = Path("data/raw/inmet")
     processed: Path = Path("data/processed")
     logs: Path = Path("logs")
+    temperature_limits: Path = Path("reference/temperature_limits.csv")
