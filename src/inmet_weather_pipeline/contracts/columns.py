@@ -1,6 +1,13 @@
-"""Nomes canônicos das colunas de observação e rótulos originais do INMET."""
+"""Nomes canônicos das colunas, chaves do pipeline e rótulos originais do INMET."""
 
 from enum import StrEnum
+
+
+# Colunas criadas pelo pipeline, que não existem no CSV. Ficam fora de ``Col``,
+# porque a Transform exige que o CSV tenha exatamente as colunas de ``Col``.
+STATION_CODE = "station_code"
+FILE_ID = "file_id"
+OBSERVED_AT = "observed_at"
 
 
 class Col(StrEnum):

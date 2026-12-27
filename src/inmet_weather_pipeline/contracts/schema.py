@@ -2,15 +2,20 @@
 
 import polars as pl
 
-from inmet_weather_pipeline.contracts.columns import Col
+from inmet_weather_pipeline.contracts.columns import (
+    FILE_ID,
+    OBSERVED_AT,
+    STATION_CODE,
+    Col,
+)
 
 
 # Nomes e tipos das colunas de saída da Transform: contrato com o Parquet e o Load.
 # ``station_code`` e ``observed_at`` formam a chave natural da observação.
 OUTPUT_SCHEMA = pl.Schema({
-    "station_code": pl.String,
-    "file_id": pl.String,
-    "observed_at": pl.Datetime(time_zone="UTC"),
+    STATION_CODE: pl.String,
+    FILE_ID: pl.String,
+    OBSERVED_AT: pl.Datetime(time_zone="UTC"),
     Col.dew_point_max: pl.Float32,
     Col.dew_point_min: pl.Float32,
     Col.dew_point: pl.Float32,
@@ -32,7 +37,7 @@ OUTPUT_SCHEMA = pl.Schema({
 })
 
 STATION_METADATA_SCHEMA = pl.Schema({
-    "station_code": pl.String,
+    STATION_CODE: pl.String,
     "region": pl.String,
     "uf": pl.String,
     "name": pl.String,
@@ -40,6 +45,6 @@ STATION_METADATA_SCHEMA = pl.Schema({
     "longitude": pl.Float64,
     "altitude": pl.Float64,
     "founded_on": pl.Date,
-    "file_id": pl.String,
+    FILE_ID: pl.String,
     "source_path": pl.String,
 })

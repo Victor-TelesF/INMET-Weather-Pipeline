@@ -20,7 +20,11 @@ from inmet_weather_pipeline.exceptions import (
     NoInmetFilesFoundError,
 )
 from inmet_weather_pipeline.config import DataPaths
-from inmet_weather_pipeline.contracts.records import InmetFileRecord
+from inmet_weather_pipeline.contracts.records import (
+    InmetFileRecord,
+    build_file_id,
+    file_id_station,
+)
 from inmet_weather_pipeline.extract.discovery import find_csv_paths
 
 
@@ -111,7 +115,7 @@ class InmetExtractor:
                 f"({self._year}): {file.name}"
             )
 
-        return f"{match['station_code']}_{file_year}"
+        return build_file_id(match["station_code"], file_year)
 
     def _inmet_paths(self, rejections: Counter[str]) -> Iterator[tuple[str, Path]]:
         """Gera os arquivos com nome válido, na ordem de descoberta.
@@ -177,7 +181,7 @@ class InmetExtractor:
         Raises:
             InmetStationCodeMismatchError: Se os códigos forem diferentes.
         """
-        station_code = identifier.split("_", 1)[0]
+        station_code = file_id_station(identifier)
         wmo_row = metadata[3]
         wmo_code = wmo_row[1].strip() if len(wmo_row) > 1 else ""
         if wmo_code != station_code:

@@ -8,11 +8,18 @@ from time import perf_counter, process_time
 
 import polars as pl
 
-from inmet_weather_pipeline.contracts.columns import SOURCE_LABELS, Col
+from inmet_weather_pipeline.contracts.columns import (
+    FILE_ID,
+    OBSERVED_AT,
+    SOURCE_LABELS,
+    STATION_CODE,
+    Col,
+)
 from inmet_weather_pipeline.contracts.records import (
     InmetFileRecord,
     StationMetadata,
     TransformedFile,
+    file_id_station,
 )
 from inmet_weather_pipeline.contracts.schema import OUTPUT_SCHEMA
 from inmet_weather_pipeline.exceptions import InvalidInmetSchemaError
@@ -20,9 +27,6 @@ from inmet_weather_pipeline.exceptions import InvalidInmetSchemaError
 
 logger = logging.getLogger(__name__)
 
-STATION_CODE = "station_code"
-FILE_ID = "file_id"
-OBSERVED_AT = "observed_at"
 OBSERVED_AT_SOURCES = (Col.date, Col.time_utc)
 
 # Sentinela de dado ausente do INMET nas medições.
@@ -222,7 +226,7 @@ class InmetTransformer:
             row[1].strip() if len(row) > 1 else "" for row in record.metadata
         )
 
-        station_code = record.file_id.split("_", 1)[0]
+        station_code = file_id_station(record.file_id)
         if wmo_code != station_code:
             logger.warning(
                 "Código WMO divergente | arquivo=%s | id=%s | wmo=%r",

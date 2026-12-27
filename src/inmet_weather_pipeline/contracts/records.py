@@ -1,10 +1,25 @@
-"""Registros que trafegam entre as camadas do pipeline."""
+"""Registros que trafegam entre as camadas do pipeline e formato do ``file_id``."""
 
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
 import polars as pl
+
+
+def build_file_id(station_code: str, year: int) -> str:
+    """Monta o ``file_id``: ``"A620"`` e 2024 viram ``"A620_2024"``."""
+    return f"{station_code}_{year}"
+
+
+def file_id_station(file_id: str) -> str:
+    """Extrai o código da estação: ``"A620_2024"`` vira ``"A620"``."""
+    return file_id.split("_", 1)[0]
+
+
+def file_id_year(file_id: str) -> str:
+    """Extrai o ano, como texto: ``"A620_2024"`` vira ``"2024"``."""
+    return file_id.split("_")[1]
 
 
 @dataclass(slots=True)
