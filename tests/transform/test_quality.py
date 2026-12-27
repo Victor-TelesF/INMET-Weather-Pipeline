@@ -2,8 +2,8 @@
 impossíveis viram nulo e vão para a quarentena; suspeitos ficam e são
 registrados. Só com observações em memória.
 
-A tabela de limites de temperatura é testada em ``test_temperature_limits.py``. A
-radiação fora de escala (passo 6) não é coberta.
+A tabela de limites de temperatura é testada em ``test_temperature_limits.py``, e a
+radiação fora de escala (passo 6), em ``test_radiation.py``.
 """
 
 import logging

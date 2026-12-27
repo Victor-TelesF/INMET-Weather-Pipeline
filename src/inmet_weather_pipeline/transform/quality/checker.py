@@ -6,6 +6,8 @@ Fica entre ``InmetTransformer`` e ``ParquetWriter`` e trabalha só em memória.
   quarentena. A linha continua.
 - Valor suspeito: fica nas observações e ganha um registro à parte.
 - Valor ausente (já nulo): não é registrado. O ``0`` é medição válida.
+- Radiação em período fora de escala: tratada como impossível, com o período
+  inteiro anulado. A detecção fica em ``radiation.py``.
 
 Os limites ficam em ``rules.py``, e os nomes das regras, em
 ``contracts/schema.py``. Os limites de temperatura, por estação e mês, vêm da
@@ -28,6 +30,7 @@ from inmet_weather_pipeline.contracts.columns import (
 )
 from inmet_weather_pipeline.contracts.records import CheckedFile, TransformedFile
 from inmet_weather_pipeline.contracts.schema import Rule
+from inmet_weather_pipeline.transform.quality.radiation import find_scaled_periods
 from inmet_weather_pipeline.transform.quality.rules import (
     GUST_EXTREME,
     GUST_NEIGHBOR,
@@ -156,7 +159,9 @@ class QualityChecker:
         for file in files:
             start = perf_counter()
             cpu_start = process_time()
-            result = self.check(file.data)
+            result = self.check(
+                file.data, file.metadata.latitude, file.metadata.longitude
+            )
 
             checked += 1
             nullified += result.quarantine.height
@@ -190,17 +195,31 @@ class QualityChecker:
             cpu,
         )
 
-    def check(self, data: pl.DataFrame) -> QualityResult:
+    def check(
+        self,
+        data: pl.DataFrame,
+        latitude: float | None = None,
+        longitude: float | None = None,
+    ) -> QualityResult:
         """Aplica todas as regras e reúne as três saídas.
+
+        A escala da radiação vem primeiro: um valor negativo dentro do período é
+        registrado só como ``radiation_scale``.
 
         Args:
             data: Observações tipadas, no esquema de ``OUTPUT_SCHEMA``.
+            latitude: Latitude da estação, em graus decimais.
+            longitude: Longitude da estação, em graus decimais. Sem as duas
+                coordenadas, a escala da radiação não é verificada.
 
         Returns:
             Observações limpas, quarentena e suspeitos.
         """
-        quarantine = self._find_impossible(data)
-        cleaned = self._nullify_impossible(data)
+        in_scale, scale_records = self._remove_scaled_radiation(
+            data, latitude, longitude
+        )
+        quarantine = pl.concat([scale_records, self._find_impossible(in_scale)])
+        cleaned = self._nullify_impossible(in_scale)
         suspects = self._find_suspects(cleaned)
 
         return QualityResult(
@@ -208,6 +227,37 @@ class QualityChecker:
             quarantine=quarantine,
             suspects=suspects
         )
+
+    def _remove_scaled_radiation(
+        self,
+        data: pl.DataFrame,
+        latitude: float | None,
+        longitude: float | None,
+    ) -> tuple[pl.DataFrame, pl.DataFrame]:
+        """Anula a radiação dos períodos fora de escala e guarda os originais.
+
+        Args:
+            data: Observações antes de qualquer anulação.
+            latitude: Latitude da estação, se conhecida.
+            longitude: Longitude da estação, se conhecida.
+
+        Returns:
+            Observações com a radiação dos períodos nula e os registros da
+            quarentena, vazios se não houver período fora de escala.
+        """
+        day = pl.col(OBSERVED_AT).dt.date()
+        in_period = pl.lit(False)
+        for start, end in find_scaled_periods(data, latitude, longitude):
+            in_period |= day.is_between(start, end)
+
+        measured = pl.col(Col.radiation).is_not_null()
+        records = _records(
+            data.lazy(), Col.radiation, in_period & measured, Rule.radiation_scale
+        ).collect()
+        cleaned = data.with_columns(
+            pl.when(~in_period).then(pl.col(Col.radiation)).alias(Col.radiation)
+        )
+        return cleaned, records
 
     def _find_impossible(self, data: pl.DataFrame) -> pl.DataFrame:
         """Separa os valores impossíveis, uma linha por valor.
