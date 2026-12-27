@@ -1,4 +1,6 @@
-"""Esquema de saída da Transform: nomes, tipos e ordem das colunas."""
+"""Esquemas das tabelas gravadas e nomes das regras da qualidade."""
+
+from enum import StrEnum
 
 import polars as pl
 
@@ -47,4 +49,42 @@ STATION_METADATA_SCHEMA = pl.Schema({
     "founded_on": pl.Date,
     FILE_ID: pl.String,
     "source_path": pl.String,
+})
+
+
+class Rule(StrEnum):
+    """Nomes das regras, gravados na coluna ``rule`` dos registros da qualidade.
+
+    Os limites e margens citados ficam em ``transform/quality/rules.py``.
+
+    Attributes:
+        out_of_range: Valor fora da faixa de ``LIMITS`` (quarentena).
+        radiation_scale: Radiação em período fora de escala (quarentena).
+        gust_isolated_peak: Rajada forte sem chuva e com vizinhas fracas
+            (suspeito).
+        gust_extreme: Rajada acima de ``GUST_EXTREME`` (suspeito).
+        min_above_max: Mínima maior que a máxima na mesma hora (suspeito).
+        gust_below_wind: Rajada menor que o vento médio na mesma hora
+            (suspeito).
+        temp_outlier: Temperatura fora do extremo típico da estação no mês em
+            mais de ``TEMPERATURE_MARGIN`` (suspeito).
+    """
+
+    out_of_range = "out_of_range"
+    radiation_scale = "radiation_scale"
+    gust_isolated_peak = "gust_isolated_peak"
+    gust_extreme = "gust_extreme"
+    min_above_max = "min_above_max"
+    gust_below_wind = "gust_below_wind"
+    temp_outlier = "temp_outlier"
+
+
+# Registros da qualidade: o mesmo esquema na quarentena e nos suspeitos, com uma
+# linha por valor e regra. ``value`` guarda também as medições Int16.
+QUALITY_RECORD_SCHEMA = pl.Schema({
+    FILE_ID: pl.String,
+    OBSERVED_AT: pl.Datetime(time_zone="UTC"),
+    "variable": pl.String,
+    "value": pl.Float32,
+    "rule": pl.String,
 })

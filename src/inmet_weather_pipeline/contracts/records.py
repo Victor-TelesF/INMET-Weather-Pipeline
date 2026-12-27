@@ -97,3 +97,26 @@ class TransformedFile:
     path: Path
     metadata: StationMetadata
     data: pl.DataFrame
+
+
+@dataclass(slots=True)
+class CheckedFile:
+    """Resultado da qualidade de um arquivo, pronto para a gravação.
+
+    Attributes:
+        file_id: Identificador copiado do ``TransformedFile``, como
+            ``"A001_2024"``.
+        path: Caminho do CSV de origem.
+        metadata: Metadados tipados da estação.
+        data: Observações com os valores impossíveis anulados, no esquema de
+            ``OUTPUT_SCHEMA``.
+        quarantine: Valores anulados, no esquema de ``QUALITY_RECORD_SCHEMA``.
+        suspects: Valores suspeitos, no esquema de ``QUALITY_RECORD_SCHEMA``.
+    """
+
+    file_id: str
+    path: Path
+    metadata: StationMetadata
+    data: pl.DataFrame
+    quarantine: pl.DataFrame
+    suspects: pl.DataFrame
