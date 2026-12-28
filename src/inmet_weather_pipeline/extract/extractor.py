@@ -4,7 +4,8 @@ import csv
 import logging
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter, process_time
@@ -31,6 +32,77 @@ from inmet_weather_pipeline.extract.discovery import find_csv_paths
 logger = logging.getLogger(__name__)
 
 
+@dataclass(slots=True)
+class ExtractStats:
+    """Contagens de uma extração, que podem ser somadas entre processos.
+
+    Attributes:
+        files: Arquivos descobertos.
+        duplicates: Arquivos aceitos com ``file_id`` repetido.
+        rows: Observações dos arquivos aceitos.
+        elapsed: Segundos de leitura e validação.
+        cpu: Segundos de CPU de leitura e validação.
+        rejections: Rejeições por tipo de exceção.
+        first_paths: Primeiro arquivo aceito de cada ``file_id``.
+    """
+
+    files: int = 0
+    duplicates: int = 0
+    rows: int = 0
+    elapsed: float = 0.0
+    cpu: float = 0.0
+    rejections: Counter[str] = field(default_factory=Counter)
+    first_paths: dict[str, Path] = field(default_factory=dict)
+
+    def add_accepted(self, identifier: str, file: Path) -> None:
+        """Conta um arquivo aceito e avisa se o ``file_id`` já apareceu."""
+        if identifier not in self.first_paths:
+            self.first_paths[identifier] = file
+            return
+
+        self.duplicates += 1
+        logger.warning(
+            "Estação e ano duplicados | id=%s | arquivo=%s | anterior=%s",
+            identifier,
+            file.name,
+            self.first_paths[identifier].name,
+        )
+
+    def merge(self, other: "ExtractStats") -> None:
+        """Soma outro grupo e avisa os ``file_id`` que os dois têm em comum.
+
+        As repetições dentro de ``other`` já foram avisadas por quem o leu.
+        """
+        self.files += other.files
+        self.duplicates += other.duplicates
+        self.rows += other.rows
+        self.elapsed += other.elapsed
+        self.cpu += other.cpu
+        self.rejections.update(other.rejections)
+        for identifier, file in other.first_paths.items():
+            self.add_accepted(identifier, file)
+
+    def log(self, year: int) -> None:
+        """Registra o resumo INFO da extração."""
+        rejection_fields = "".join(
+            f" | {error_name}={count}"
+            for error_name, count in sorted(self.rejections.items())
+        )
+        logger.info(
+            "Extração concluída | ano=%d | arquivos=%d | aceitos=%d | rejeitados=%d"
+            " | duplicatas=%d | linhas=%d | tempo=%.1fs | cpu=%.1fs%s",
+            year,
+            self.files,
+            len(self.first_paths) + self.duplicates,
+            self.rejections.total(),
+            self.duplicates,
+            self.rows,
+            self.elapsed,
+            self.cpu,
+            rejection_fields,
+        )
+
+
 class InmetExtractor:
     """Extrai os CSVs anuais das estações automáticas do INMET.
 
@@ -41,8 +113,14 @@ class InmetExtractor:
     resumo da execução é registrado em nível INFO.
     """
 
-    def __init__(self, year: int, source: Path | None = None) -> None:
-        """Descobre os CSVs da pasta do ano solicitado.
+    def __init__(
+        self,
+        year: int,
+        source: Path | None = None,
+        paths: Sequence[Path] | None = None,
+        log_summary: bool = True,
+    ) -> None:
+        """Descobre os CSVs da pasta do ano solicitado ou usa os informados.
 
         A lista de caminhos é fixada aqui. Para incluir arquivos adicionados
         depois, crie uma nova instância. Nenhum arquivo é aberto.
@@ -51,15 +129,21 @@ class InmetExtractor:
             year: Ano esperado como ano final no nome de cada arquivo.
             source: Raiz dos CSVs brutos, com uma subpasta por ano. Por
                 padrão, ``DataPaths().inmet``.
+            paths: CSVs a ler, na ordem dada. Com eles, a pasta do ano não é
+                consultada e ``source`` é ignorado.
+            log_summary: Se falso, não registra o resumo INFO; as contagens
+                continuam em ``stats``.
 
         Raises:
             FileNotFoundError: Se a pasta do ano não existir.
             NotADirectoryError: Se o caminho do ano não for uma pasta.
         """
         self._year = year
-        if source is None:
-            source = DataPaths().inmet
-        self._paths = find_csv_paths(source, year)
+        if paths is None:
+            paths = find_csv_paths(source or DataPaths().inmet, year)
+        self._paths = list(paths)
+        self._log_summary = log_summary
+        self.stats = ExtractStats()
 
 
     def _validate_filename(self, file: Path) -> str:
@@ -290,8 +374,9 @@ class InmetExtractor:
         ano, arquivos descobertos, aceitos, rejeitados, duplicatas, linhas,
         tempo e CPU de leitura e validação dos arquivos e a contagem de
         rejeições por tipo de exceção. Os dois não incluem o trabalho de quem
-        consome o iterador. Os contadores reiniciam a cada chamada. Consumo
-        parcial (``close`` ou abandono do gerador) não emite resumo.
+        consome o iterador. Os contadores ficam em ``stats`` e reiniciam a
+        cada chamada. Consumo parcial (``close`` ou abandono do gerador) não
+        emite resumo.
 
         Yields:
             Um ``InmetFileRecord`` por arquivo aceito, na ordem de descoberta.
@@ -300,12 +385,9 @@ class InmetExtractor:
             NoInmetFilesFoundError: No primeiro avanço, se a pasta do ano não
                 tiver nenhum CSV.
         """
-        rejections: Counter[str] = Counter()
-        first_path_by_id: dict[str, Path] = {}
-        accepted = duplicates = rows = 0
-        elapsed = cpu = 0.0
+        stats = self.stats = ExtractStats(files=len(self._paths))
 
-        for identifier, file in self._inmet_paths(rejections):
+        for identifier, file in self._inmet_paths(stats.rejections):
             start = perf_counter()
             cpu_start = process_time()
             try:
@@ -319,25 +401,14 @@ class InmetExtractor:
                 IsADirectoryError,
                 PermissionError,
             ) as error:
-                self._log_rejection(file, error, rejections)
+                self._log_rejection(file, error, stats.rejections)
                 continue
             finally:
-                elapsed += perf_counter() - start
-                cpu += process_time() - cpu_start
+                stats.elapsed += perf_counter() - start
+                stats.cpu += process_time() - cpu_start
 
-            if identifier in first_path_by_id:
-                duplicates += 1
-                logger.warning(
-                    "Estação e ano duplicados | id=%s | arquivo=%s | anterior=%s",
-                    identifier,
-                    file.name,
-                    first_path_by_id[identifier].name,
-                )
-            else:
-                first_path_by_id[identifier] = file
-
-            accepted += 1
-            rows += len(observations)
+            stats.add_accepted(identifier, file)
+            stats.rows += len(observations)
             logger.debug(
                 "Arquivo extraído | id=%s | linhas=%d",
                 identifier,
@@ -351,19 +422,5 @@ class InmetExtractor:
                                     rows=observations)
 
         # Só chega aqui quando o laço termina: consumo parcial não emite resumo.
-        rejection_fields = "".join(
-            f" | {error_name}={count}" for error_name, count in sorted(rejections.items())
-        )
-        logger.info(
-            "Extração concluída | ano=%d | arquivos=%d | aceitos=%d | rejeitados=%d"
-            " | duplicatas=%d | linhas=%d | tempo=%.1fs | cpu=%.1fs%s",
-            self._year,
-            len(self._paths),
-            accepted,
-            rejections.total(),
-            duplicates,
-            rows,
-            elapsed,
-            cpu,
-            rejection_fields,
-        )
+        if self._log_summary:
+            stats.log(self._year)

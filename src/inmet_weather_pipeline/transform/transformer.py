@@ -3,6 +3,7 @@
 import logging
 import math
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date, datetime
 from time import perf_counter, process_time
 
@@ -37,6 +38,36 @@ MAX_EXAMPLES = 5
 FOUNDED_ON_FORMATS = ("%Y-%m-%d", "%d/%m/%y")
 
 
+@dataclass(slots=True)
+class TransformStats:
+    """Contagens de uma Transform, que podem ser somadas entre processos.
+
+    Attributes:
+        files: Arquivos entregues.
+        elapsed: Segundos da própria Transform.
+        cpu: Segundos de CPU da própria Transform.
+    """
+
+    files: int = 0
+    elapsed: float = 0.0
+    cpu: float = 0.0
+
+    def merge(self, other: "TransformStats") -> None:
+        """Soma as contagens de outro grupo."""
+        self.files += other.files
+        self.elapsed += other.elapsed
+        self.cpu += other.cpu
+
+    def log(self) -> None:
+        """Registra o resumo INFO da Transform."""
+        logger.info(
+            "Transformação concluída | arquivos=%d | tempo=%.1fs | cpu=%.1fs",
+            self.files,
+            self.elapsed,
+            self.cpu,
+        )
+
+
 class InmetTransformer:
     """Converte os registros brutos do INMET em tabelas tipadas.
 
@@ -49,13 +80,19 @@ class InmetTransformer:
     registrados no log, sem rejeitar o arquivo.
     """
 
-    def __init__(self, records: Iterator[InmetFileRecord]) -> None:
+    def __init__(
+        self, records: Iterator[InmetFileRecord], log_summary: bool = True
+    ) -> None:
         """Guarda o iterador de registros, sem consumi-lo.
 
         Args:
             records: Registros entregues por ``InmetExtractor.iter_file_records``.
+            log_summary: Se falso, não registra o resumo INFO; as contagens
+                continuam em ``stats``.
         """
         self._records = records
+        self._log_summary = log_summary
+        self.stats = TransformStats()
 
     def iter_transformed_files(self) -> Iterator[TransformedFile]:
         """Transforma os registros sob demanda, um arquivo por vez.
@@ -73,8 +110,7 @@ class InmetTransformer:
         Yields:
             Um ``TransformedFile`` por arquivo aceito, na ordem recebida.
         """
-        transformed = 0
-        elapsed = cpu = 0.0
+        stats = self.stats = TransformStats()
 
         for record in self._records:
             start = perf_counter()
@@ -91,18 +127,14 @@ class InmetTransformer:
                 )
                 continue
             finally:
-                elapsed += perf_counter() - start
-                cpu += process_time() - cpu_start
+                stats.elapsed += perf_counter() - start
+                stats.cpu += process_time() - cpu_start
 
-            transformed += 1
+            stats.files += 1
             yield file
 
-        logger.info(
-            "Transformação concluída | arquivos=%d | tempo=%.1fs | cpu=%.1fs",
-            transformed,
-            elapsed,
-            cpu,
-        )
+        if self._log_summary:
+            stats.log()
 
     def _transform_record(self, record: InmetFileRecord) -> TransformedFile:
         """Transforma um registro e registra as falhas de conversão.
