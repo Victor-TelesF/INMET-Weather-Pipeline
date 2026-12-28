@@ -141,8 +141,13 @@ def process_batch(
 def _init_worker(log_queue: Queue, log_level: int) -> None:
     """Prepara um processo filho: logs pela fila e Ctrl+C só no principal."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    # Só a mensagem: o principal acrescenta data, nível e módulo. O formato padrão
+    # do ``basicConfig`` os repetiria no texto.
     logging.basicConfig(
-        level=log_level, handlers=[QueueHandler(log_queue)], force=True
+        level=log_level,
+        format="%(message)s",
+        handlers=[QueueHandler(log_queue)],
+        force=True,
     )
 
 

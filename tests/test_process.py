@@ -284,6 +284,31 @@ def test_fully_rejected_batch_only_warns_about_its_files(
         assert source.name in warning
 
 
+def test_warnings_from_workers_are_the_same_as_in_one_process(
+    inmet_root, write_inmet, metadata_rows, tmp_path, caplog,
+):
+    for number in range(1, 12):
+        write_inmet(station=f"A{number:03}")
+    metadata_rows[3][1] = "A012"
+    metadata_rows[6][1] = "NULL"  # Altitude que não converte: aviso da Transform.
+    write_inmet(station="A012", metadata=metadata_rows)
+    write_inmet(name="fora-do-padrao.CSV")  # Aviso do Extract.
+
+    warnings = {}
+    for workers in (1, 8):
+        caplog.clear()
+        process_year(2024, inmet_root, tmp_path / str(workers), workers=workers)
+        warnings[workers] = [
+            (r.name, r.levelname, r.getMessage())
+            for r in caplog.records
+            if r.levelno >= logging.WARNING
+        ]
+
+    assert len(warnings[1]) == 2
+    # Os processos rodam ao mesmo tempo, então a ordem pode mudar.
+    assert sorted(warnings[8]) == sorted(warnings[1])
+
+
 def test_write_failure_in_a_worker_stops_the_year_without_tables(
     inmet_root, write_inmet, tmp_path, caplog,
 ):
