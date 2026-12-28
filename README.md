@@ -115,6 +115,12 @@ Sem informar anos, `download` busca de 2000 até o ano atual (cerca de 1,8 GB de
 - **Interrupção:** se o download parar no meio, rode o mesmo comando; ele continua de onde parou. O que está incompleto fica em `data/raw/inmet/.download/`, e a pasta do ano só aparece quando está completa.
 - **Anos já baixados** não são baixados nem alterados. O INMET atualiza o ano corrente ao longo do ano; para renová-lo, apague `data/raw/inmet/<ano>/` e `data/processed/observations/<ano>/`, baixe e processe de novo. Sem apagar a segunda, Parquets antigos podem sobrar, porque o nome deles inclui a data final do CSV, e a carga recusa o ano.
 - **Reprocessar** um ano substitui os Parquets dos mesmos arquivos.
+- **Processos:** o `process` usa até 8 processos, cada um com um arquivo por vez. Use `--workers N` para mudar; com `--workers 1`, tudo roda num processo só:
+
+  ```bash
+  uv run --locked python -m inmet_weather_pipeline.process --workers 4 2005 2024
+  ```
+
 - **Limites de temperatura:** o `process` lê `reference/temperature_limits.csv`, versionado no repositório, e para com erro se ele não existir. Para gerar a tabela de novo, a partir de todos os anos já processados:
 
   ```bash
@@ -131,11 +137,12 @@ from inmet_weather_pipeline.logging_config import configure_logging
 from inmet_weather_pipeline.monitoring import log_execution
 from inmet_weather_pipeline.process import process_year
 
-configure_logging()  # grava em logs/inmet_weather_pipeline.log; use name= para mudar
+if __name__ == "__main__":  # obrigatório: cada processo importa este script
+    configure_logging()  # grava em logs/inmet_weather_pipeline.log; use name= para mudar
 
-with log_execution("meu_script"):  # registra início, fim e erros
-    for year in InmetDownloader([2005, 2024]).iter_years():
-        process_year(year)
+    with log_execution("meu_script"):  # registra início, fim e erros
+        for year in InmetDownloader([2005, 2024]).iter_years():
+            process_year(year)  # workers=N muda a quantidade de processos
 ```
 
 > [!NOTE]
@@ -210,7 +217,7 @@ O comando pode rodar com o pipeline em andamento. A página é um retrato do mom
 
 ## Arquitetura e contratos
 
-O pipeline opera **sob demanda**: cada CSV é lido, validado, transformado e persistido um por vez, mantendo o consumo de memória constante ao longo do lote. As etapas não importam umas às outras: compartilham só `contracts/`, `config.py` e `exceptions.py`, e quem as encadeia, do CSV ao Parquet, é `process.py`. A carga é um comando à parte, que depende só dos Parquets.
+O pipeline opera **sob demanda**: cada CSV é lido, validado, transformado e persistido um por vez em cada processo, e o consumo de memória não cresce com as observações do lote. Cada ano é dividido em grupos de 10 arquivos, distribuídos entre os processos; o principal junta os resultados e grava as tabelas do ano. As etapas não importam umas às outras: compartilham só `contracts/`, `config.py` e `exceptions.py`, e quem as encadeia, do CSV ao Parquet, é `process.py`. A carga é um comando à parte, que depende só dos Parquets.
 
 | Camada | Entrada | Saída | Política de falhas |
 | --- | --- | --- | --- |
@@ -227,21 +234,21 @@ Ao fim de um lote completo, cada etapa registra um resumo `INFO`, e `process_yea
 
 ```text
 Execução iniciada | comando=process | anos=1
-Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=4.5s | cpu=4.5s
-Transformação concluída | arquivos=446 | tempo=18.6s | cpu=32.7s
-Qualidade concluída | arquivos=446 | anulados=14088 | suspeitos=92 | gust_below_wind=20 | gust_isolated_peak=5 | min_above_max=4 | radiation_scale=14088 | temp_outlier=63 | tempo=17.2s | cpu=55.7s
-Gravação concluída | arquivos=446 | linhas=3844440 | tempo=1.1s | cpu=5.4s
-Ano processado | ano=2010 | arquivos=446 | tempo=42.1s | cpu=99.2s | uso_cpu=236% | pico_ram=185MB
-Execução concluída | comando=process | anos=1 | tempo=42.1s | cpu=99.2s | pico_ram=185MB
+Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=5.9s | cpu=5.9s
+Transformação concluída | arquivos=446 | tempo=18.9s | cpu=19.0s
+Qualidade concluída | arquivos=446 | anulados=14088 | suspeitos=92 | gust_below_wind=20 | gust_isolated_peak=5 | min_above_max=4 | radiation_scale=14088 | temp_outlier=63 | tempo=11.4s | cpu=11.6s
+Gravação concluída | arquivos=446 | linhas=3844440 | tempo=2.1s | cpu=2.2s
+Ano processado | ano=2010 | arquivos=446 | tempo=5.6s | cpu=42.3s | uso_cpu=756% | pico_ram=110MB
+Execução concluída | comando=process | anos=1 | tempo=5.6s | cpu=42.3s | pico_ram=110MB
 ```
 
 | Campo | Significado |
 | --- | --- |
-| `tempo` | Nas etapas, só o trabalho da própria etapa, sem a espera pelas outras. No ano e na execução, o tempo total. |
-| `cpu` | Tempo de processador somado de todas as threads; pode passar do `tempo`. |
+| `tempo` | Nas etapas, só o trabalho da própria etapa, somado entre os processos; por isso pode passar do tempo do ano. No ano e na execução, o tempo real. |
+| `cpu` | Tempo de processador somado de todas as threads e processos; pode passar do `tempo`. No Windows, o do ano e o da execução não incluem os processos filhos. |
 | `uso_cpu` | `cpu / tempo`. 100% equivale a um núcleo. |
 | `anulados`, `suspeitos` | Registros da quarentena e dos suspeitos, seguidos da contagem por regra. |
-| `pico_ram` | Maior uso de RAM desde o início do processo, só no Linux (inclui WSL). |
+| `pico_ram` | Maior uso de RAM do processo principal desde o início dele, sem os processos filhos. Só no Linux (inclui WSL). |
 
 A carga registra um resumo por ano, com o tempo total:
 
@@ -249,7 +256,7 @@ A carga registra um resumo por ano, com o tempo total:
 Carga concluída | ano=2024 | arquivos=565 | linhas=4962960 | tempo=69.1s
 ```
 
-A execução que não termina fica identificada: Ctrl+C gera `WARNING` (`Execução interrompida pelo usuário`) e um erro gera `ERROR` (`Execução falhou`, com o traceback). Se o processo for morto, só a linha de início aparece. Em nenhum desses casos sai o resumo do ano em andamento.
+A execução que não termina fica identificada: Ctrl+C gera `WARNING` (`Execução interrompida pelo usuário`) e um erro gera `ERROR` (`Execução falhou`, com o traceback). Se o processo principal for morto, só a linha de início aparece; se for um dos filhos, a execução falha com `BrokenProcessPool`. Em nenhum desses casos sai o resumo do ano em andamento.
 
 Para comparar os anos:
 
