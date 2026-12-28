@@ -172,6 +172,137 @@ def test_process_year_with_empty_folder_raises(inmet_root, tmp_path):
         process_year(2024, inmet_root, tmp_path / "processed")
 
 
+# --- grupos divididos entre processos ----------------------------------------
+#
+# Só há mais de um processo com mais de um grupo de 10 arquivos. Os processos
+# são reais, então um ``monkeypatch`` feito aqui não chega até eles.
+
+
+def output_tables(destination):
+    """Conteúdo de todos os Parquets gravados, pelo caminho relativo."""
+    return {
+        str(path.relative_to(destination)): pl.read_parquet(path)
+        for path in destination.rglob("*.parquet")
+    }
+
+
+def stage_summaries(caplog):
+    """Campos do resumo INFO de cada etapa, sem as medidas de tempo e de RAM."""
+    measures = {"tempo", "cpu", "uso_cpu", "pico_ram"}
+    return [
+        {
+            key: value
+            for key, value in re.findall(r"(\w+)=([^|\s]+)", record.getMessage())
+            if key not in measures
+        }
+        for record in caplog.records
+        if record.levelno == logging.INFO
+    ]
+
+
+def test_eight_workers_write_the_same_as_one(
+    inmet_root, write_inmet, observation_rows, tmp_path, caplog,
+):
+    caplog.set_level(logging.INFO)
+    observation_rows[0][15] = "130"  # Umidade impossível: vai para a quarentena.
+    observation_rows[1][17:19] = ["1,5", "4,5"]  # Rajada menor que o vento.
+    sources = [
+        write_inmet(station=f"A{number:03}", rows=observation_rows)
+        for number in range(1, 26)
+    ]
+
+    results = {}
+    for workers in (1, 8):
+        caplog.clear()
+        destination = tmp_path / f"processed_{workers}"
+        paths = process_year(2024, inmet_root, destination, workers=workers)
+        results[workers] = (
+            [path.relative_to(destination) for path in paths],
+            output_tables(destination),
+            stage_summaries(caplog),
+        )
+
+    one, eight = results[1], results[8]
+    assert [path.stem for path in eight[0]] == [source.stem for source in sources]
+    assert eight[0] == one[0]
+    assert eight[1].keys() == one[1].keys()
+    for name, table in eight[1].items():
+        assert table.equals(one[1][name]), name
+        assert table.schema == one[1][name].schema, name
+    assert len(eight[2]) == 5, "um resumo por etapa e um do ano"
+    assert eight[2] == one[2]
+
+
+def test_year_tables_have_the_files_of_every_batch(
+    inmet_root, write_inmet, tmp_path,
+):
+    sources = [write_inmet(station=f"A{number:03}") for number in range(1, 13)]
+    destination = tmp_path / "processed"
+
+    process_year(2024, inmet_root, destination, workers=2)
+
+    metadata = pl.read_parquet(destination / "station_metadata" / "2024.parquet")
+    assert metadata["source_path"].to_list() == [str(source) for source in sources]
+
+
+def test_duplicate_in_another_batch_is_kept_and_warned_once(
+    inmet_root, write_inmet, tmp_path, caplog,
+):
+    caplog.set_level(logging.INFO)
+    # Em ordem de nome, os dois CSVs da A010 são o 10º e o 11º.
+    for number in range(1, 11):
+        write_inmet(station=f"A{number:03}")
+    name = "INMET_SE_SP_A010_SAO PAULO - MIRANTE_{}-01-2024_A_31-12-2024.CSV"
+    second = write_inmet(station="A010", name=name.format("02"))
+
+    paths = process_year(2024, inmet_root, tmp_path / "processed", workers=2)
+
+    assert len(paths) == 11
+    assert paths[-1].stem == second.stem
+    (warning,) = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "A010_2024" in warning.getMessage()
+    assert name.format("01") in warning.getMessage()
+    assert second.name in warning.getMessage()
+    extraction = stage_summaries(caplog)[0]
+    assert (extraction["aceitos"], extraction["duplicatas"]) == ("11", "1")
+
+
+def test_fully_rejected_batch_only_warns_about_its_files(
+    inmet_root, write_inmet, tmp_path, caplog,
+):
+    for number in range(1, 11):
+        write_inmet(station=f"A{number:03}")
+    # Ordenados depois de ``INMET_``, formam sozinhos o segundo grupo.
+    rejected = [write_inmet(name=f"fora-{number}.CSV") for number in range(3)]
+
+    paths = process_year(2024, inmet_root, tmp_path / "processed", workers=2)
+
+    assert len(paths) == 10
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == len(rejected)
+    for source, warning in zip(rejected, warnings, strict=True):
+        assert source.name in warning
+
+
+def test_write_failure_in_a_worker_stops_the_year_without_tables(
+    inmet_root, write_inmet, tmp_path, caplog,
+):
+    caplog.set_level(logging.INFO)
+    sources = [write_inmet(station=f"A{number:03}") for number in range(1, 13)]
+    destination = tmp_path / "processed"
+    # Uma pasta no lugar do arquivo temporário impede a gravação do último CSV.
+    folder = destination / "observations" / "2024"
+    (folder / f"{sources[-1].stem}.parquet.tmp").mkdir(parents=True)
+
+    with pytest.raises(OSError):
+        process_year(2024, inmet_root, destination, workers=2)
+
+    assert [path.name for path in destination.iterdir()] == ["observations"]
+    assert stage_summaries(caplog) == []
+    (failure,) = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert sources[-1].stem in failure.getMessage()
+
+
 # --- resumo do ano -----------------------------------------------------------
 
 
@@ -189,10 +320,10 @@ def test_year_summary_has_files_time_cpu_usage_and_ram(
     clocks = {"perf_counter": 50.0, "process_time": 50.0}
 
     class CostlyWriter(ParquetWriter):
-        def write_all(self):
+        def write_year_tables(self, tables):
             clocks["perf_counter"] += 10
             clocks["process_time"] += 17
-            return super().write_all()
+            return super().write_year_tables(tables)
 
     monkeypatch.setattr(process_module, "ParquetWriter", CostlyWriter)
     monkeypatch.setattr(process_module, "peak_ram", lambda: "151MB")

@@ -1,6 +1,7 @@
 """Monitoramento de uma execução: início, fim, erro e consumo de recursos."""
 
 import logging
+import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,12 +11,21 @@ from time import perf_counter, process_time
 logger = logging.getLogger(__name__)
 
 
+def children_cpu() -> float:
+    """Informa os segundos de CPU dos processos filhos que já terminaram.
+
+    ``process_time`` não os inclui. No Windows, é sempre zero.
+    """
+    times = os.times()
+    return times.children_user + times.children_system
+
+
 def peak_ram() -> str:
     """Informa o pico de memória RAM do processo, como ``"151MB"``.
 
-    É o maior valor desde o início do processo, e não o uso atual. Fora do
-    Linux, devolve ``"indisponível"``: o módulo ``resource`` não existe no
-    Windows, e no macOS a unidade é outra.
+    É o maior valor desde o início do processo, e não o uso atual. Não inclui
+    os processos filhos. Fora do Linux, devolve ``"indisponível"``: o módulo
+    ``resource`` não existe no Windows, e no macOS a unidade é outra.
     """
     if sys.platform != "linux":
         return "indisponível"
@@ -40,11 +50,11 @@ def log_execution(command: str, years: int | None = None) -> Iterator[None]:
     """
     years_field = "" if years is None else f" | anos={years}"
     start = perf_counter()
-    cpu_start = process_time()
+    cpu_start = process_time() + children_cpu()
 
     def resources() -> str:
         elapsed = perf_counter() - start
-        cpu = process_time() - cpu_start
+        cpu = process_time() + children_cpu() - cpu_start
         return f"tempo={elapsed:.1f}s | cpu={cpu:.1f}s | pico_ram={peak_ram()}"
 
     logger.info("Execução iniciada | comando=%s%s", command, years_field)
