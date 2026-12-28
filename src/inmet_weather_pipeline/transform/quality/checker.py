@@ -17,7 +17,7 @@ tabela de ``temperature_limits.py``.
 import logging
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter, process_time
 
 import polars as pl
@@ -120,20 +120,74 @@ class QualityResult:
     suspects: pl.DataFrame
 
 
+@dataclass(slots=True)
+class QualityStats:
+    """Contagens da qualidade, que podem ser somadas entre processos.
+
+    Attributes:
+        files: Arquivos verificados.
+        nullified: Valores anulados.
+        suspected: Registros de valores suspeitos.
+        elapsed: Segundos da própria qualidade.
+        cpu: Segundos de CPU da própria qualidade.
+        rules: Registros por regra.
+    """
+
+    files: int = 0
+    nullified: int = 0
+    suspected: int = 0
+    elapsed: float = 0.0
+    cpu: float = 0.0
+    rules: Counter[str] = field(default_factory=Counter)
+
+    def merge(self, other: "QualityStats") -> None:
+        """Soma as contagens de outro grupo."""
+        self.files += other.files
+        self.nullified += other.nullified
+        self.suspected += other.suspected
+        self.elapsed += other.elapsed
+        self.cpu += other.cpu
+        self.rules.update(other.rules)
+
+    def log(self) -> None:
+        """Registra o resumo INFO da qualidade."""
+        rule_fields = "".join(
+            f" | {rule}={count}" for rule, count in sorted(self.rules.items())
+        )
+        logger.info(
+            "Qualidade concluída | arquivos=%d | anulados=%d | suspeitos=%d%s"
+            " | tempo=%.1fs | cpu=%.1fs",
+            self.files,
+            self.nullified,
+            self.suspected,
+            rule_fields,
+            self.elapsed,
+            self.cpu,
+        )
+
+
 class QualityChecker:
     """Aplica as regras de qualidade às observações de um arquivo."""
 
-    def __init__(self, temperature_limits: pl.DataFrame | None = None) -> None:
+    def __init__(
+        self,
+        temperature_limits: pl.DataFrame | None = None,
+        log_summary: bool = True,
+    ) -> None:
         """Guarda os limites de temperatura.
 
         Args:
             temperature_limits: Tabela de ``read_temperature_limits``. Estação ou
                 mês que não está nela não tem temperatura suspeita; sem a tabela,
                 nenhuma estação tem.
+            log_summary: Se falso, não registra o resumo INFO; as contagens
+                continuam em ``stats``.
         """
         if temperature_limits is None:
             temperature_limits = TEMPERATURE_LIMITS_SCHEMA.to_frame()
         self._temperature_limits = temperature_limits
+        self._log_summary = log_summary
+        self.stats = QualityStats()
 
     def iter_checked_files(
         self, files: Iterator[TransformedFile]
@@ -152,9 +206,7 @@ class QualityChecker:
         Yields:
             Cada arquivo com as observações limpas e os seus registros.
         """
-        checked = nullified = suspected = 0
-        rules: Counter[str] = Counter()
-        elapsed = cpu = 0.0
+        stats = self.stats = QualityStats()
 
         for file in files:
             start = perf_counter()
@@ -163,13 +215,13 @@ class QualityChecker:
                 file.data, file.metadata.latitude, file.metadata.longitude
             )
 
-            checked += 1
-            nullified += result.quarantine.height
-            suspected += result.suspects.height
-            rules.update(result.quarantine["rule"])
-            rules.update(result.suspects["rule"])
-            elapsed += perf_counter() - start
-            cpu += process_time() - cpu_start
+            stats.files += 1
+            stats.nullified += result.quarantine.height
+            stats.suspected += result.suspects.height
+            stats.rules.update(result.quarantine["rule"])
+            stats.rules.update(result.suspects["rule"])
+            stats.elapsed += perf_counter() - start
+            stats.cpu += process_time() - cpu_start
 
             yield CheckedFile(
                 file_id=file.file_id,
@@ -181,19 +233,8 @@ class QualityChecker:
             )
 
         # Só chega aqui quando o laço termina: consumo parcial não emite resumo.
-        rule_fields = "".join(
-            f" | {rule}={count}" for rule, count in sorted(rules.items())
-        )
-        logger.info(
-            "Qualidade concluída | arquivos=%d | anulados=%d | suspeitos=%d%s"
-            " | tempo=%.1fs | cpu=%.1fs",
-            checked,
-            nullified,
-            suspected,
-            rule_fields,
-            elapsed,
-            cpu,
-        )
+        if self._log_summary:
+            stats.log()
 
     def check(
         self,
