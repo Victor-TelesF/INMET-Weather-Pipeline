@@ -33,7 +33,7 @@ flowchart LR
 | **2a. Transform — Tipos e esquema** | Implementada | Padronização dos perfis históricos (2000–2015 e 2020+), tipagem Polars (`OUTPUT_SCHEMA`), `observed_at` em UTC, metadados tipados (`StationMetadata`), linhagem (`file_id`) e resumo de execução no log. |
 | **2b. Transform — Qualidade** | Implementada | Anula os valores fisicamente impossíveis e a radiação fora de escala e registra os suspeitos (`QualityChecker`), com o valor original e a regra de cada um. |
 | **2c. Transform — Parquet** | Implementada | Gravação atômica (`ParquetWriter`) de observações por arquivo e, por ano, de metadados, quarentena e suspeitos em `data/processed/`, com resumo de execução no log. |
-| **3. Modelagem SQL** | Arquitetura definida | Esquemas `core` (`stations`, `source_files`, `observations`) e `analytics` (views), restrições e migrações versionadas. |
+| **3. Modelagem SQL** | Arquitetura definida | Esquemas `core` (`stations`, `source_files`, `observations`, `quarantine`, `suspects`) e `analytics` (views), restrições e migrações versionadas. |
 | **4. Load** | Planejada | Carga transacional e idempotente de `data/processed/` para o PostgreSQL via `psycopg 3` (`COPY`). |
 | **5. Integração e Observabilidade** | Parcial | Tempo, CPU, RAM e desfecho de cada execução já vão para o log. Faltam coleta automática, CLI local unificada, Docker Compose para o PostgreSQL, CI e métricas de vazão e qualidade. |
 
@@ -147,10 +147,10 @@ grep -h "Ano processado" logs/*.log* | sed 's/.*Ano processado | //' | column -t
 | `gust_extreme` | Suspeitos | Rajada acima de 50 m/s |
 | `min_above_max` | Suspeitos | Mínima maior que a máxima na mesma hora |
 | `gust_below_wind` | Suspeitos | Rajada menor que o vento médio na mesma hora |
-| `temp_outlier` | Suspeitos | Temperatura mais de 7 °C além do extremo típico da estação no mês |
+| `temp_outlier` | Suspeitos | Temperatura mais de 7 °C além do extremo típico da estação no mês. Exige 3 anos de histórico: 113 das 704 estações ainda não têm limite e não são avaliadas |
 | `radiation_scale` | Quarentena | Radiação em período fora de escala, detectado pela posição do sol |
 
-A radiação é comparada com o máximo teórico para a posição do sol, por estação e mês. De 2002 a 2011, 28 estações têm períodos fora de escala, em muitos casos cerca de 12 vezes acima do normal; a radiação do período inteiro é anulada, e os originais ficam na quarentena. Como a regra vê um arquivo por vez, alguns dias isolados ou na virada do ano podem escapar.
+A radiação é comparada com o máximo teórico para a posição do sol, por estação e mês. De 2002 a 2011, 28 estações têm períodos fora de escala, em muitos casos cerca de 12 vezes acima do normal; a radiação do período inteiro é anulada, e os originais ficam na quarentena. Depois de 2011, a regra só marcou 4 dias da estação A308, em janeiro de 2022. Sem latitude ou longitude da estação, ela não roda. Como a regra vê um arquivo por vez, alguns dias isolados ou na virada do ano podem escapar.
 
 ## Testes
 
@@ -169,7 +169,7 @@ uv run --locked pytest -q
 ## Escopo e decisões em aberto
 
 - **Escopo operacional:** execução local via `uv`, com Docker Compose previsto apenas para o PostgreSQL. Análises exploratórias, modelos de ML e dashboards ficam em projetos consumidores externos.
-- **Em aberto:** tratamento da radiação alta à noite e do sensor zerado, estratégia de conflitos na carga (`ON CONFLICT` vs. `DELETE` + `INSERT` por arquivo) e definição de dia (UTC vs. horário local) nas agregações analíticas.
+- **Em aberto:** tratamento da radiação alta à noite, dos picos isolados de dia e do sensor zerado, estratégia de conflitos na carga (`ON CONFLICT` vs. `DELETE` + `INSERT` por arquivo) e definição de dia (UTC vs. horário local) nas agregações analíticas.
 
 ## Estrutura do projeto
 
@@ -193,6 +193,7 @@ inmet_weather_pipeline/
 │   └── transform/                # Tipagem (transformer.py) e saída Parquet (parquet_writer.py)
 │       └── quality/              # Verificação (checker.py), regras (rules.py), radiação e limites
 ├── tests/                        # Suíte pytest espelhando src/
+├── main.py                       # Baixa os anos que faltam e processa todos
 ├── pyproject.toml
 └── uv.lock
 ```
