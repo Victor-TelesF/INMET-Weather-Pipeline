@@ -33,20 +33,24 @@ já estejam implementadas.
 | `PLANNING.md` e `planning/` | Documentos de trabalho do autor, não rastreados pelo git: `PLANNING.md` é a visão geral, `planning/` tem um arquivo por camada, com decisões confirmadas e pendentes, e `planning/next-steps/` traz os próximos passos em ordem. Mantenha-o em dia quando o autor decidir algo; pode divergir do código. |
 | `src/inmet_weather_pipeline/download/` | Etapa Download, anterior e independente do Extract: baixa os ZIPs anuais do INMET e extrai os CSVs em `data/raw/inmet/<ano>/` (`InmetDownloader`, em `downloader.py`). O incompleto fica em `data/raw/inmet/.download/`. Comando: `python -m inmet_weather_pipeline.download [ano ...]`. |
 | `src/inmet_weather_pipeline/extract/` | Etapa Extract: descoberta dos CSVs do ano (`find_csv_paths`, em `discovery.py`) e leitura e validação estrutural (`InmetExtractor`, em `extractor.py`). A raiz dos CSVs pode ser informada em `source`. |
-| `src/inmet_weather_pipeline/transform/` | Etapa Transform: tipos e esquema (`InmetTransformer`, em `transformer.py`) e gravação em Parquet (`ParquetWriter`, em `parquet_writer.py`). A carga ainda não existe. |
+| `src/inmet_weather_pipeline/transform/` | Etapa Transform: tipos e esquema (`InmetTransformer`, em `transformer.py`) e gravação em Parquet (`ParquetWriter`, em `parquet_writer.py`). |
 | `src/inmet_weather_pipeline/transform/quality/` | Qualidade, entre a tipagem e a gravação, só em memória: verificação (`QualityChecker`, em `checker.py`), limites e margens (`rules.py`), detecção da radiação fora de escala (`radiation.py`) e leitura da tabela de temperatura (`temperature_limits.py`). |
 | `src/inmet_weather_pipeline/build_temperature_limits.py` | Comando que gera `reference/temperature_limits.csv` a partir de todos os anos processados. Não faz parte do `process`. |
 | `src/inmet_weather_pipeline/process.py` | Encadeia Extract, Transform, qualidade e `ParquetWriter` para os anos já baixados, sem rede. É o único módulo que importa mais de uma etapa. Comando: `python -m inmet_weather_pipeline.process [ano ...]`. |
+| `src/inmet_weather_pipeline/migrate.py` | Aplica no PostgreSQL as migrações que faltam, cada uma na própria transação, e as registra em `schema_migrations`. Comando: `uv run --env-file .env python -m inmet_weather_pipeline.migrate`. |
+| `src/inmet_weather_pipeline/migrations/` | Migrações SQL, aplicadas em ordem de nome. `001_create_core_tables.sql` cria as tabelas `core`. As views de `analytics` ainda não existem. |
+| `src/inmet_weather_pipeline/load/` | Etapa Load, em andamento: `PostgresLoader`, em `loader.py`, e o comando, em `__main__.py`. É um esqueleto: os métodos lançam `NotImplementedError`. As regras já decididas estão em `planning/07-load.md`. |
 | `src/inmet_weather_pipeline/contracts/` | Contratos de dados entre as etapas: colunas (`Col`, `SOURCE_LABELS` e as chaves `STATION_CODE`, `FILE_ID` e `OBSERVED_AT`, em `columns.py`), registros e formato do `file_id` (`InmetFileRecord`, `StationMetadata`, `TransformedFile`, `CheckedFile`, em `records.py`), esquemas gravados e nomes das regras da qualidade (`OUTPUT_SCHEMA`, `QUALITY_RECORD_SCHEMA`, `Rule`, em `schema.py`). Entra aqui o que duas etapas compartilham ou o que é gravado para outra ler. |
-| `src/inmet_weather_pipeline/config.py` | Caminhos de dados e de logs (`DataPaths`), relativos à raiz do repositório. |
+| `src/inmet_weather_pipeline/config.py` | Caminhos de dados e de logs (`DataPaths`), relativos à raiz do repositório, e conexão com o PostgreSQL (`PostgresConfig`), lida das variáveis de ambiente. |
 | `src/inmet_weather_pipeline/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
 | `src/inmet_weather_pipeline/logging_config.py` | Configuração de logging (`configure_logging`). |
-| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform, a qualidade, a tabela de limites e o `ParquetWriter`. `tests/test_process.py` cobre o `process.py`. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
+| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform, a qualidade, a tabela de limites e o `ParquetWriter`. `tests/test_process.py` cobre o `process.py`. `migrate.py`, `PostgresConfig` e a Load ainda não têm testes. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
 | `exploration/` | Scripts de exploração do autor, convertidos dos antigos notebooks e ignorados pelo git. São registros históricos: podem usar API antiga ou pacotes não instalados. Não execute nem altere sem pedido. |
 | `main.py` | Script do autor que baixa os anos que faltam e processa todos. |
 | `reference/` | Tabelas versionadas usadas pelo pipeline: `temperature_limits.csv`, exigida pelo `process`. Não regenere sem pedido. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
 | `data/processed/` | Destino dos dados processados; não regenere durante auditoria. |
+| `compose.yaml`, `.env.example` | PostgreSQL local em Docker e modelo das variáveis do banco. O `.env` tem a senha do autor e não vai para o git. |
 | `pyproject.toml`, `uv.lock` | Versão de Python, dependências e configuração de pytest. |
 
 Convenção de idioma: identificadores e nomes de arquivos em inglês; mensagens,
@@ -62,8 +66,9 @@ comparar com testes e código, e registre divergências em vez de corrigi-las
 sem pedido.
 
 O download, a Transform de tipos e esquema, a qualidade e a gravação em
-Parquet já existem e seguem o mesmo fluxo de revisão. Modelagem SQL e
-carga também seguirão quando forem implementadas. Não crie uma camada nova durante a
+Parquet já existem e seguem o mesmo fluxo de revisão. As tabelas `core` e o
+executor de migrações também. A Load está em andamento: método ainda não
+implementado é etapa pendente, não bug. Não crie uma camada nova durante a
 revisão de outra.
 
 ## Etapa 1 — revisão da camada
