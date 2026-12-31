@@ -28,6 +28,7 @@ exploration/
 # Configurações privadas e sistema
 .env
 .env.*
+!.env.example
 .aws/
 .DS_Store
 Thumbs.db

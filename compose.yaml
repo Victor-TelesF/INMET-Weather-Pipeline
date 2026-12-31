@@ -1,0 +1,29 @@
+# PostgreSQL local do pipeline. Usuário, senha, banco e porta vêm do .env
+# (modelo em .env.example).
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      # Só têm efeito na primeira subida, com o volume vazio.
+      POSTGRES_USER: ${POSTGRES_USER:?defina no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina no .env}
+      POSTGRES_DB: ${POSTGRES_DB:?defina no .env}
+    ports:
+      # Só esta máquina acessa o banco.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # A partir do PostgreSQL 18 o volume é montado aqui, e não em .../data.
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      # Por TCP: na primeira subida, o servidor temporário da inicialização
+      # atende só pelo socket e pareceria pronto antes da hora.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  # `docker compose down` mantém os dados; `docker compose down -v` os apaga.
+  postgres_data:
