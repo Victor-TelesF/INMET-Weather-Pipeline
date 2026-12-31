@@ -33,13 +33,13 @@ flowchart LR
 | **2a. Transform — Tipos e esquema** | Implementada | Padronização dos perfis históricos (2000–2015 e 2020+), tipagem Polars (`OUTPUT_SCHEMA`), `observed_at` em UTC, metadados tipados (`StationMetadata`), linhagem (`file_id`) e resumo de execução no log. |
 | **2b. Transform — Qualidade** | Implementada | Anula os valores fisicamente impossíveis e a radiação fora de escala e registra os suspeitos (`QualityChecker`), com o valor original e a regra de cada um. |
 | **2c. Transform — Parquet** | Implementada | Gravação atômica (`ParquetWriter`) de observações por arquivo e, por ano, de metadados, quarentena e suspeitos em `data/processed/`, com resumo de execução no log. |
-| **3. Modelagem SQL** | Arquitetura definida | Esquemas `core` (`stations`, `source_files`, `observations`, `quarantine`, `suspects`) e `analytics` (views), restrições e migrações versionadas. |
-| **4. Load** | Planejada | Carga transacional e idempotente de `data/processed/` para o PostgreSQL via `psycopg 3` (`COPY`). |
-| **5. Integração e Observabilidade** | Parcial | Tempo, CPU, RAM e desfecho de cada execução já vão para o log. Faltam coleta automática, CLI local unificada, Docker Compose para o PostgreSQL, CI e métricas de vazão e qualidade. |
+| **3. Modelagem SQL** | Parcial | Tabelas do esquema `core` (`stations`, `source_files`, `observations`, `quarantine`, `suspects`) com restrições, criadas por migrações versionadas (`migrate.py`). Faltam as views de `analytics`. |
+| **4. Load** | Em andamento | Carga transacional e idempotente de `data/processed/` para o PostgreSQL via `psycopg 3` (`COPY`). O comando e os contratos de `PostgresLoader` estão definidos, mas a carga ainda não funciona. |
+| **5. Integração e Observabilidade** | Parcial | Tempo, CPU, RAM e desfecho de cada execução já vão para o log. O PostgreSQL local sobe com Docker Compose. Faltam coleta automática, CLI local unificada, CI e métricas de vazão e qualidade. |
 
 ## Início rápido
 
-Requer **Python 3.14** e **[uv](https://docs.astral.sh/uv/)**.
+Requer **Python 3.14** e **[uv](https://docs.astral.sh/uv/)**. O banco, opcional nesta fase, requer também **Docker** com Compose.
 
 1. Instale as dependências na raiz do repositório:
 
@@ -70,7 +70,7 @@ Sem informar anos, `download` busca de 2000 até o ano atual (cerca de 1,8 GB de
   uv run --locked python -m inmet_weather_pipeline.build_temperature_limits
   ```
 
-- **Logs:** cada comando grava no próprio arquivo, como `logs/download.log`, `logs/process.log` e `logs/temperature_limits.log`. Não rode o mesmo comando duas vezes ao mesmo tempo.
+- **Logs:** cada comando grava no próprio arquivo, como `logs/download.log`, `logs/process.log`, `logs/temperature_limits.log` e `logs/migrate.log`. Não rode o mesmo comando duas vezes ao mesmo tempo.
 
 As mesmas etapas podem ser usadas em código:
 
@@ -89,6 +89,35 @@ with log_execution("meu_script"):  # registra início, fim e erros
 
 > [!NOTE]
 > `DataPaths` utiliza caminhos relativos ao diretório de trabalho. Execute sempre a partir da raiz do repositório para preservar caminhos relativos de origem (`source_path`).
+
+### Banco de dados local
+
+Baixar e processar não exige banco. Para criar o PostgreSQL e as tabelas `core`:
+
+1. Copie o modelo de configuração e troque a senha no `.env`, que não vai para o git:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Suba o PostgreSQL 18 e espere ele ficar pronto:
+
+   ```bash
+   docker compose up -d --wait
+   ```
+
+3. Aplique as migrações:
+
+   ```bash
+   uv run --locked --env-file .env python -m inmet_weather_pipeline.migrate
+   ```
+
+- **Migrações:** os arquivos de `src/inmet_weather_pipeline/migrations/` rodam em ordem de nome, cada um na própria transação, e ficam registrados em `schema_migrations`. Rodar de novo aplica só os que faltam.
+- **Configuração:** o projeto não lê o `.env` sozinho; por isso o `--env-file`. `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_DB` são obrigatórias; `POSTGRES_HOST` e `POSTGRES_PORT` têm como padrão `127.0.0.1` e `5432`.
+- **Usuário, senha e banco** só valem na primeira subida, com o volume vazio. Mudar o `.env` depois não altera o banco já criado.
+- **Dados:** `docker compose down` mantém os dados; `docker compose down -v` os apaga. A porta só aceita conexões da própria máquina.
+
+As tabelas ficam vazias por enquanto: o comando `python -m inmet_weather_pipeline.load` já existe, mas termina com `NotImplementedError`.
 
 ## Arquitetura e contratos
 
@@ -152,6 +181,13 @@ grep -h "Ano processado" logs/*.log* | sed 's/.*Ano processado | //' | column -t
 
 A radiação é comparada com o máximo teórico para a posição do sol, por estação e mês. De 2002 a 2011, 28 estações têm períodos fora de escala, em muitos casos cerca de 12 vezes acima do normal; a radiação do período inteiro é anulada, e os originais ficam na quarentena. Depois de 2011, a regra só marcou 4 dias da estação A308, em janeiro de 2022. Sem latitude ou longitude da estação, ela não roda. Como a regra vê um arquivo por vez, alguns dias isolados ou na virada do ano podem escapar.
 
+### Regras da carga (decididas, ainda não implementadas)
+
+- **Repetível:** recarregar um arquivo substitui todas as linhas dele (`DELETE` + `COPY`), sem duplicar. `stations` e `source_files` usam `ON CONFLICT DO UPDATE`, e uma estação só é atualizada pelo ano mais recente.
+- **Transação por arquivo:** observações, quarentena e suspeitos de um arquivo entram ou voltam atrás juntos.
+- **Falhas:** a primeira interrompe a carga; os arquivos anteriores continuam no banco.
+- **Independente:** `process` não chama a carga, e a carga não aplica migrações.
+
 ## Testes
 
 A suíte utiliza exclusivamente dados sintéticos e diretórios temporários (`tmp_path`), sem depender de CSVs reais, internet, Docker ou banco de dados:
@@ -166,10 +202,12 @@ uv run --locked pytest -q
 - `tests/test_process.py`: processamento de um ano, do CSV ao Parquet, resumo do ano e linha de comando.
 - `tests/test_monitoring.py` e `tests/test_logging_config.py`: início, fim, erro e Ctrl+C de uma execução, CPU e pico de RAM, e arquivo de log de cada comando.
 
+Ainda sem testes: `migrate.py`, `PostgresConfig` e a etapa Load.
+
 ## Escopo e decisões em aberto
 
-- **Escopo operacional:** execução local via `uv`, com Docker Compose previsto apenas para o PostgreSQL. Análises exploratórias, modelos de ML e dashboards ficam em projetos consumidores externos.
-- **Em aberto:** tratamento da radiação alta à noite, dos picos isolados de dia e do sensor zerado, estratégia de conflitos na carga (`ON CONFLICT` vs. `DELETE` + `INSERT` por arquivo) e definição de dia (UTC vs. horário local) nas agregações analíticas.
+- **Escopo operacional:** execução local via `uv`, com Docker Compose apenas para o PostgreSQL. Análises exploratórias, modelos de ML e dashboards ficam em projetos consumidores externos.
+- **Em aberto:** tratamento da radiação alta à noite, dos picos isolados de dia e do sensor zerado, o que fazer com dois CSVs da mesma estação e ano na carga e definição de dia (UTC vs. horário local) nas agregações analíticas.
 
 ## Estrutura do projeto
 
@@ -181,19 +219,24 @@ inmet_weather_pipeline/
 ├── logs/                         # Logs rotativos, um arquivo por comando
 ├── reference/                    # Limites de temperatura por estação e mês (versionado)
 ├── src/inmet_weather_pipeline/
-│   ├── config.py                 # Caminhos padrão (DataPaths)
+│   ├── config.py                 # Caminhos padrão (DataPaths) e conexão com o banco (PostgresConfig)
 │   ├── exceptions.py             # Exceções de domínio
 │   ├── logging_config.py         # Configuração de logging rotativo
 │   ├── monitoring.py             # Início, fim, CPU e RAM de cada execução
 │   ├── process.py                # Comando que encadeia Extract, Transform, qualidade e Parquet
 │   ├── build_temperature_limits.py  # Comando que gera a tabela de reference/
+│   ├── migrate.py                # Comando que aplica as migrações no PostgreSQL
+│   ├── migrations/               # Migrações SQL, em ordem de nome
 │   ├── contracts/                # Colunas e chaves, registros, schemas Polars e nomes das regras
 │   ├── download/                 # Download dos ZIPs anuais (downloader.py) e seu comando
 │   ├── extract/                  # Descoberta (discovery.py) e leitura (extractor.py)
+│   ├── load/                     # Carga no PostgreSQL (loader.py), em andamento, e seu comando
 │   └── transform/                # Tipagem (transformer.py) e saída Parquet (parquet_writer.py)
 │       └── quality/              # Verificação (checker.py), regras (rules.py), radiação e limites
 ├── tests/                        # Suíte pytest espelhando src/
 ├── main.py                       # Baixa os anos que faltam e processa todos
+├── compose.yaml                  # PostgreSQL local
+├── .env.example                  # Modelo das variáveis do banco
 ├── pyproject.toml
 └── uv.lock
 ```
