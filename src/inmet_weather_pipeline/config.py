@@ -1,6 +1,6 @@
-"""Locais de dados e de logs do projeto."""
-
-from dataclasses import dataclass
+"""Locais de dados e de logs do projeto e conexão com o PostgreSQL."""
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -23,3 +23,30 @@ class DataPaths:
     processed: Path = Path("data/processed")
     logs: Path = Path("logs")
     temperature_limits: Path = Path("reference/temperature_limits.csv")
+
+
+
+@dataclass(frozen=True)
+class PostgresConfig:
+    """Conexão com o PostgreSQL, lida das variáveis de ambiente.
+
+    O projeto não carrega o ``.env`` sozinho. Copie ``.env.example`` para
+    ``.env`` e passe o arquivo na execução, como em
+    ``uv run --env-file .env python -m inmet_weather_pipeline.migrate``.
+
+    Attributes:
+        host: ``POSTGRES_HOST``; sem ela, ``127.0.0.1``.
+        user: ``POSTGRES_USER``, obrigatória.
+        password: ``POSTGRES_PASSWORD``, obrigatória. Não aparece no ``repr``.
+        dbname: ``POSTGRES_DB``, obrigatória.
+        port: ``POSTGRES_PORT``; sem ela, ``5432``.
+
+    Raises:
+        KeyError: Ao criar o objeto, se faltar uma variável obrigatória.
+    """
+
+    host: str = field(default_factory=lambda: os.environ.get("POSTGRES_HOST", "127.0.0.1"))
+    user: str = field(default_factory=lambda: os.environ["POSTGRES_USER"])
+    password: str = field(default_factory=lambda: os.environ["POSTGRES_PASSWORD"], repr=False)
+    dbname: str = field(default_factory=lambda: os.environ["POSTGRES_DB"])
+    port: str = field(default_factory=lambda: os.environ.get("POSTGRES_PORT", "5432"))
