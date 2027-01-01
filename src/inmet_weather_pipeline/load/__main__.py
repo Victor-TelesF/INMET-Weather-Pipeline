@@ -6,6 +6,7 @@ Sem anos, carrega todos os que têm Parquet.
 """
 
 import argparse
+import logging
 from dataclasses import asdict
 from pathlib import Path
 
@@ -17,13 +18,23 @@ from inmet_weather_pipeline.logging_config import configure_logging
 from inmet_weather_pipeline.monitoring import log_execution
 
 
+logger = logging.getLogger(__name__)
+
+
 def find_years(source: Path) -> list[int]:
-    """Lista, em ordem, os anos que têm Parquet em ``source``.
+    """Lista, em ordem, os anos que têm Parquet de observações em ``source``.
 
     Args:
         source: Pasta raiz dos Parquets.
+
+    Raises:
+        FileNotFoundError: Se ``source`` não tiver a pasta ``observations``.
     """
-    raise NotImplementedError
+    return sorted(
+        int(path.name)
+        for path in (source/"observations").iterdir()
+        if path.name.isdecimal() and any(path.glob("*.parquet"))
+    )
 
 
 def main() -> None:
@@ -43,6 +54,9 @@ def main() -> None:
 
     with log_execution("load", years=len(years) or None):
         years = years or find_years(DataPaths.processed)
+        if not years:
+            logger.warning("Nenhum ano para carregar | origem=%s", DataPaths.processed)
+            return
 
         with psycopg.connect(**asdict(PostgresConfig()), autocommit=True) as conn:
             loader = PostgresLoader(conn)

@@ -39,12 +39,12 @@ já estejam implementadas.
 | `src/inmet_weather_pipeline/process.py` | Encadeia Extract, Transform, qualidade e `ParquetWriter` para os anos já baixados, sem rede. É o único módulo que importa mais de uma etapa. Comando: `python -m inmet_weather_pipeline.process [ano ...]`. |
 | `src/inmet_weather_pipeline/migrate.py` | Aplica no PostgreSQL as migrações que faltam, cada uma na própria transação, e as registra em `schema_migrations`. Comando: `uv run --env-file .env python -m inmet_weather_pipeline.migrate`. |
 | `src/inmet_weather_pipeline/migrations/` | Migrações SQL, aplicadas em ordem de nome. `001_create_core_tables.sql` cria as tabelas `core`. As views de `analytics` ainda não existem. |
-| `src/inmet_weather_pipeline/load/` | Etapa Load, em andamento: `PostgresLoader`, em `loader.py`, e o comando, em `__main__.py`. É um esqueleto: os métodos lançam `NotImplementedError`. As regras já decididas estão em `planning/07-load.md`. |
+| `src/inmet_weather_pipeline/load/` | Etapa Load: carrega no PostgreSQL os Parquets de um ano, com `DELETE` + `COPY` e uma transação por arquivo (`PostgresLoader`, em `loader.py`). Os upserts de `stations` e `source_files` ficam em `sql/`. Não chama o `migrate` nem é chamada pelo `process`. As regras e o motivo de cada uma estão em `planning/07-load.md`. Comando: `uv run --env-file .env python -m inmet_weather_pipeline.load [ano ...]`. |
 | `src/inmet_weather_pipeline/contracts/` | Contratos de dados entre as etapas: colunas (`Col`, `SOURCE_LABELS` e as chaves `STATION_CODE`, `FILE_ID` e `OBSERVED_AT`, em `columns.py`), registros e formato do `file_id` (`InmetFileRecord`, `StationMetadata`, `TransformedFile`, `CheckedFile`, em `records.py`), esquemas gravados e nomes das regras da qualidade (`OUTPUT_SCHEMA`, `QUALITY_RECORD_SCHEMA`, `Rule`, em `schema.py`). Entra aqui o que duas etapas compartilham ou o que é gravado para outra ler. |
 | `src/inmet_weather_pipeline/config.py` | Caminhos de dados e de logs (`DataPaths`), relativos à raiz do repositório, e conexão com o PostgreSQL (`PostgresConfig`), lida das variáveis de ambiente. |
 | `src/inmet_weather_pipeline/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
 | `src/inmet_weather_pipeline/logging_config.py` | Configuração de logging (`configure_logging`). |
-| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, e `tests/transform/` cobre a Transform, a qualidade, a tabela de limites e o `ParquetWriter`. `tests/test_process.py` cobre o `process.py`. `migrate.py`, `PostgresConfig` e a Load ainda não têm testes. Os nomes de arquivo são únicos entre as subpastas, porque não há `__init__.py` nelas. |
+| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, `tests/transform/` cobre a Transform, a qualidade, a tabela de limites e o `ParquetWriter`, e `tests/load/` cobre a Load e seu comando. `tests/test_process.py` cobre o `process.py`. `tests/load/conftest.py` sobe um PostgreSQL descartável no Docker, sem usar o `.env` nem o banco do projeto; sem Docker, os testes com banco são pulados. `migrate.py` e `PostgresConfig` ainda não têm testes próprios. Os nomes dos arquivos de teste são únicos entre as subpastas, porque não há `__init__.py` nelas; por isso, não importe nada de `conftest`. |
 | `exploration/` | Scripts de exploração do autor, convertidos dos antigos notebooks e ignorados pelo git. São registros históricos: podem usar API antiga ou pacotes não instalados. Não execute nem altere sem pedido. |
 | `main.py` | Script do autor que baixa os anos que faltam e processa todos. |
 | `reference/` | Tabelas versionadas usadas pelo pipeline: `temperature_limits.csv`, exigida pelo `process`. Não regenere sem pedido. |
@@ -65,11 +65,10 @@ Transform fica em `planning/`. Ao revisar, trate os dois como mais fontes a
 comparar com testes e código, e registre divergências em vez de corrigi-las
 sem pedido.
 
-O download, a Transform de tipos e esquema, a qualidade e a gravação em
-Parquet já existem e seguem o mesmo fluxo de revisão. As tabelas `core` e o
-executor de migrações também. A Load está em andamento: método ainda não
-implementado é etapa pendente, não bug. Não crie uma camada nova durante a
-revisão de outra.
+O download, a Transform de tipos e esquema, a qualidade, a gravação em
+Parquet e a Load já existem e seguem o mesmo fluxo de revisão. As tabelas
+`core` e o executor de migrações também. As views de `analytics` são etapa
+pendente, não bug. Não crie uma camada nova durante a revisão de outra.
 
 ## Etapa 1 — revisão da camada
 
@@ -208,6 +207,7 @@ Prefira o ambiente existente e não atualize dependências para contornar falhas
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/download
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/extract
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/transform
+.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/load  # com banco: exige Docker
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_process.py
 .venv/bin/python -B -m pytest -q -p no:cacheprovider
 
