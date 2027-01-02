@@ -5,7 +5,11 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from inmet_weather_pipeline.dashboard.log_reader import Status, read_runs
+from inmet_weather_pipeline.dashboard.log_reader import (
+    Status,
+    latest_pipeline,
+    read_runs,
+)
 from inmet_weather_pipeline.monitoring import log_execution
 
 
@@ -46,7 +50,7 @@ def test_processed_year_joins_the_lines_of_every_stage(read):
     ))
 
     assert (run.command, run.status, run.requested_years) == ("process", Status.done, 1)
-    assert (run.duration_s, run.peak_ram) == (54.5, "203MB")
+    assert (run.duration_s, run.cpu_s, run.peak_ram) == (54.5, 125.5, "203MB")
     (year,) = run.processed
     assert (year.year, year.files, year.rejected, year.rows) == (2022, 567, 1, 4966920)
     assert (year.extract_s, year.types_s, year.quality_s, year.write_s, year.total_s) == (
@@ -151,6 +155,63 @@ def test_outcome_written_by_log_execution_is_recognized(tmp_path, error, status)
     assert run.warnings == 0
     if status is Status.failed:
         assert run.error == "ValueError: ano inválido"
+
+
+# --- pipeline completo -------------------------------------------------------
+
+
+def started(command, pipeline=None):
+    field = f" | pipeline={pipeline}" if pipeline else ""
+    return f"Execução iniciada | comando={command}{field}"
+
+
+def done(command):
+    return f"Execução concluída | comando={command} | tempo=1.0s | cpu=1.0s | pico_ram=1MB"
+
+
+def at(second):
+    return datetime(2027, 1, 1, 21, 0, second)
+
+
+def test_pipeline_has_only_the_stages_of_the_latest_run(read):
+    runs = read(
+        download=log_text(f"{started('download', 'a')}\n{done('download')}", at(0))
+        + log_text(f"{started('download', 'b')}\n{done('download')}", at(20)),
+        load=log_text(f"{started('load', 'a')}\n{done('load')}", at(10))
+        + log_text(f"{started('load', 'b')}\n{done('load')}", at(30))
+        + log_text(f"{started('load')}\n{done('load')}", at(40)),  # avulso
+    )
+
+    pipeline = latest_pipeline(runs)
+
+    assert [(run.command, run.started_at) for run in pipeline.stages] == [
+        ("download", at(20)), ("load", at(30)),
+    ]
+    assert pipeline.status is Status.done
+    assert pipeline.duration_s == 11  # inclui o intervalo entre as etapas
+
+
+def test_commands_run_alone_are_not_a_pipeline(read):
+    assert latest_pipeline(read(load=log_text(started("load")))) is None
+
+
+@pytest.mark.parametrize(
+    ("last_lines", "status"),
+    [
+        (started("process", "a"), Status.running),
+        (f"{started('process', 'a')}\nExecução falhou | comando=process | erro=E"
+         " | motivo=m | tempo=1.0s", Status.failed),
+        # Terminou o processamento, mas a carga não começou.
+        (f"{started('process', 'a')}\n{done('process')}", Status.unknown),
+    ],
+)
+def test_pipeline_that_did_not_reach_the_end(read, last_lines, status):
+    runs = read(
+        download=log_text(f"{started('download', 'a')}\n{done('download')}", at(0)),
+        process=log_text(last_lines, at(10)),
+    )
+
+    assert latest_pipeline(runs).status is status
 
 
 def test_folder_without_logs(tmp_path):

@@ -11,13 +11,27 @@ from html import escape
 from pathlib import Path
 from string import Template
 
-from inmet_weather_pipeline.dashboard.log_reader import ProcessedYear, Run, Status
+from inmet_weather_pipeline.dashboard.log_reader import (
+    Pipeline,
+    ProcessedYear,
+    Run,
+    Status,
+    latest_pipeline,
+)
 
 
 TEMPLATE = Path(__file__).parent/"template.html"
 
 # Quantas execuções a tabela mostra.
 MAX_RUNS = 20
+
+# Nome de cada comando no quadro do pipeline.
+STAGE_NAMES = {
+    "migrate": "Migrações",
+    "download": "Download",
+    "process": "Processamento",
+    "load": "Carga",
+}
 
 # Medidas do gráfico, em unidades do desenho (ele se ajusta à largura da tela).
 WIDTH, HEIGHT = 960, 240
@@ -171,6 +185,56 @@ def run_line(run: Run) -> str:
     return f'<p class="note">{escape(" · ".join(parts))}</p>'
 
 
+def cores(cpu_s: float | None, elapsed_s: float | None) -> str:
+    """Informa quantos núcleos foram usados, em média: ``"7,6"``."""
+    if cpu_s is None or not elapsed_s:
+        return "–"
+    return number(cpu_s / elapsed_s, 1)
+
+
+def highest_ram(runs: Sequence[Run]) -> str:
+    """Escolhe o maior pico de RAM. As etapas não rodam juntas, então não soma."""
+    peaks = [run.peak_ram for run in runs if run.peak_ram[:1].isdecimal()]
+    return max(peaks, key=lambda text: int(text.removesuffix("MB")), default="–")
+
+
+def pipeline_section(pipeline: Pipeline | None) -> str:
+    """Monta o quadro com o total do pipeline e o de cada etapa."""
+    if pipeline is None:
+        return (
+            '<p class="note">Aparece depois da próxima execução do'
+            " run_pipeline.sh ou do contêiner.</p>"
+        )
+
+    stages = pipeline.stages
+    cpu = sum(run.cpu_s or 0.0 for run in stages)
+    numbers = tiles([
+        ("Situação", str(pipeline.status)),
+        ("Tempo total", seconds(pipeline.duration_s)),
+        ("Tempo de CPU", seconds(cpu)),
+        ("Núcleos em uso (média)", cores(cpu, pipeline.duration_s)),
+        ("Pico de RAM", highest_ram(stages)),
+    ])
+    details = table(
+        ("Etapa", "Situação", "Tempo", "Tempo de CPU", "Núcleos (média)",
+         "Pico de RAM"),
+        [
+            (
+                STAGE_NAMES.get(run.command, run.command), str(run.status),
+                "–" if run.duration_s is None else seconds(run.duration_s),
+                "–" if run.cpu_s is None else seconds(run.cpu_s),
+                cores(run.cpu_s, run.duration_s), run.peak_ram or "–",
+            )
+            for run in stages
+        ],
+    )
+    return (
+        f'<p class="note">Início em {stages[0].started_at:%d/%m/%Y às %H:%M}.'
+        " CPU e RAM somam todos os processos do pipeline, sem o PostgreSQL.</p>"
+        + numbers + details
+    )
+
+
 def stage_shares(year: ProcessedYear) -> list[float]:
     """Divide o tempo real do ano entre as etapas, conforme o trabalho de cada uma.
 
@@ -315,6 +379,7 @@ def render_page(
     loading = next((run for run in runs if run.loaded), None)
     return Template(TEMPLATE.read_text("utf-8")).substitute(
         generated_at=f"{now:%d/%m/%Y às %H:%M}",
+        pipeline=pipeline_section(latest_pipeline(runs)),
         processing=processing_section(processing, raw_years),
         loading=loading_section(loading, processed_years),
         runs=runs_table(runs),

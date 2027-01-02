@@ -1,7 +1,7 @@
 """Página do painel: números mostrados, texto escapado e comando."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -109,6 +109,64 @@ def test_finished_run_shows_only_the_years_done():
     page = render_page([process_run(status=Status.done)], NOW, raw_years=27)
 
     assert "<span>Anos processados</span><b>2</b>" in page
+
+
+def stage(command, start, duration, **values):
+    """Uma etapa concluída do pipeline ``a``, que começa ``start`` segundos depois."""
+    started_at = NOW + timedelta(seconds=start)
+    return Run(command, started_at, **({
+        "status": Status.done,
+        "last_event_at": started_at + timedelta(seconds=duration),
+        "duration_s": duration,
+        "pipeline_id": "a",
+    } | values))
+
+
+def pipeline_part(page):
+    return page[page.index("Pipeline completo"):page.index("<h2>Processamento</h2>")]
+
+
+def test_pipeline_shows_the_total_of_its_stages():
+    runs = [
+        stage("load", 30, 10.0, cpu_s=8.0, peak_ram="186MB"),
+        stage("process", 10, 20.0, cpu_s=152.0, peak_ram="1058MB"),
+        stage("download", 0, 9.0, cpu_s=0.0, peak_ram="34MB"),
+    ]
+
+    part = pipeline_part(render_page(runs, NOW))
+
+    assert "<span>Situação</span><b>Concluída</b>" in part
+    assert "<span>Tempo total</span><b>40,0 s</b>" in part
+    assert "<span>Tempo de CPU</span><b>2min 40s</b>" in part
+    assert "<span>Núcleos em uso (média)</span><b>4,0</b>" in part
+    # O maior das etapas, e não a soma; como texto, "34MB" seria o maior.
+    assert "<span>Pico de RAM</span><b>1058MB</b>" in part
+    assert (
+        "<td>Processamento</td><td>Concluída</td><td>20,0 s</td><td>2min 32s</td>"
+        "<td>7,6</td><td>1058MB</td>"
+    ) in part
+    assert part.index("Download") < part.index("Processamento") < part.index("Carga")
+
+
+def test_running_stage_has_no_numbers_yet():
+    running = stage(
+        "process", 10, 5.0, status=Status.running, duration_s=None,
+    )
+
+    part = pipeline_part(render_page([running], NOW))
+
+    assert "<span>Situação</span><b>Em andamento</b>" in part
+    assert "<span>Pico de RAM</span><b>–</b>" in part
+    assert (
+        "<td>Processamento</td><td>Em andamento</td>" + "<td>–</td>" * 4
+    ) in part
+
+
+def test_page_without_a_pipeline_says_when_it_appears():
+    part = pipeline_part(render_page([process_run()], NOW))
+
+    assert "run_pipeline.sh" in part
+    assert "<table>" not in part
 
 
 def test_year_loaded_twice_in_a_run_counts_once():

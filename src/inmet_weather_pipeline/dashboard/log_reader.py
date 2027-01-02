@@ -5,7 +5,7 @@ delas mudar, ajuste as constantes abaixo.
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -23,6 +23,9 @@ CHECKED = "Qualidade concluída"
 WRITTEN = "Gravação concluída"
 YEAR_PROCESSED = "Ano processado"
 YEAR_LOADED = "Carga concluída"
+
+# Comando que encerra o pipeline completo.
+LAST_STAGE = "load"
 
 # Campos do resumo da qualidade que não são contagem de uma regra.
 NOT_RULES = {"arquivos", "anulados", "suspeitos", "tempo", "cpu"}
@@ -110,11 +113,39 @@ class Run:
     status: Status = Status.unknown
     last_event_at: datetime | None = None
     duration_s: float | None = None
+    cpu_s: float | None = None
     peak_ram: str = ""
+    pipeline_id: str = ""
     warnings: int = 0
     error: str = ""
     processed: list[ProcessedYear] = field(default_factory=list)
     loaded: list[LoadedYear] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Pipeline:
+    """As etapas de uma mesma execução do ``run_pipeline.sh``, em ordem."""
+
+    stages: list[Run]
+
+    @property
+    def status(self) -> Status:
+        """Situação da última etapa, a única que pode não ter terminado bem.
+
+        Se ela terminou, mas não é a carga, o pipeline parou no meio ou está
+        entre duas etapas; sem o desfecho, não dá para saber qual.
+        """
+        last = self.stages[-1]
+        if last.status is Status.done and last.command != LAST_STAGE:
+            return Status.unknown
+        return last.status
+
+    @property
+    def duration_s(self) -> float:
+        """Segundos do início da primeira etapa ao último registro da última."""
+        last = self.stages[-1]
+        end = last.last_event_at or last.started_at
+        return (end - self.stages[0].started_at).total_seconds()
 
 
 def parse_line(line: str) -> LogEvent | None:
@@ -180,6 +211,7 @@ def build_runs(events: Iterator[LogEvent], now: datetime) -> list[Run]:
                     command=event.fields.get("comando", "?"),
                     started_at=event.time,
                     requested_years=int(years) if years else None,
+                    pipeline_id=event.fields.get("pipeline", ""),
                 )
             )
             current = None
@@ -194,6 +226,7 @@ def build_runs(events: Iterator[LogEvent], now: datetime) -> list[Run]:
         if event.message in OUTCOMES:
             run.status = OUTCOMES[event.message]
             run.duration_s = event.number("tempo")
+            run.cpu_s = event.number("cpu")
             run.peak_ram = event.fields.get("pico_ram", "")
             if "erro" in event.fields:
                 run.error = f"{event.fields['erro']}: {event.fields.get('motivo', '')}"
@@ -256,3 +289,18 @@ def read_runs(log_dir: Path, now: datetime) -> list[Run]:
 
     runs = [run for path in paths for run in build_runs(read_events(path), now)]
     return sorted(runs, key=lambda run: run.started_at, reverse=True)
+
+
+def latest_pipeline(runs: Iterable[Run]) -> Pipeline | None:
+    """Junta as etapas do pipeline mais recente; ``None`` se não houver nenhum.
+
+    Comandos executados sozinhos, fora do ``run_pipeline.sh``, não entram.
+    """
+    stages = sorted(
+        (run for run in runs if run.pipeline_id), key=lambda run: run.started_at
+    )
+    if not stages:
+        return None
+    return Pipeline(
+        [run for run in stages if run.pipeline_id == stages[-1].pipeline_id]
+    )
