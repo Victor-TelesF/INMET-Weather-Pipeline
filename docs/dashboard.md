@@ -12,13 +12,16 @@ uv run --locked python -m inmet_weather_pipeline.dashboard
 O resultado fica em `reports/pipeline.html`. O pipeline completo, em contêiner ou com o `run_pipeline.sh`, também
 gera a página no fim.
 
-As imagens abaixo são da execução de 01/01/2027, com os 27 anos, em um Ryzen 7 5700X com WSL 2.
+As imagens abaixo são da execução de 02/01/2027, com os 27 anos, 8 processos e 8 conexões, em um Ryzen 7 5700X com
+WSL 2. A da qualidade é do dia anterior, com os mesmos dados e os mesmos números.
 
 ## Processamento
 
 ![Resumo do processamento e colunas com o tempo de cada etapa por ano](images/dashboard-processing.png)
 
-- **Onde o tempo é gasto:** converter os tipos e verificar a qualidade tomam cerca de 85% do tempo.
+- **Altura da coluna:** é o tempo real do ano, dividido conforme o trabalho de cada etapa. Na tabela de
+  cada ano, o tempo das etapas soma todos os processos e pode passar do tempo real.
+- **Onde o tempo é gasto:** converter os tipos e verificar a qualidade tomam quase 80% do tempo.
 - **O tempo acompanha o volume:** a rede de estações cresceu entre 2006 e 2008, e as colunas também.
 - **Avisos:** os 52 são altitudes que o INMET publicou como `F` ou `NULL`. Os arquivos foram
   processados, só com a altitude nula.
@@ -37,14 +40,15 @@ O significado de cada regra está no [dicionário de dados](data-dictionary.md#r
 
 ![Resumo da carga e tempo de carga por ano](images/dashboard-load.png)
 
-Um ano recente, com cerca de 5 milhões de linhas, leva perto de um minuto e meio.
+Um ano recente, com cerca de 5 milhões de linhas, leva cerca de 16 segundos. Com uma conexão só, eram
+quase 90.
 
 ## Últimas execuções
 
 ![Tabela das últimas execuções, com situação, duração, avisos e erro](images/dashboard-runs.png)
 
 Reúne todos os comandos, inclusive os que falharam, com a mensagem do erro. A de 28/12, com
-2min 18s, é de um teste com processamento em paralelo, que não faz parte desta versão.
+2min 18s, é do primeiro teste com processamento em paralelo.
 
 | Situação | Significado |
 | --- | --- |

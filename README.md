@@ -11,7 +11,7 @@ Pipeline de engenharia de dados meteorológicos para as estações automáticas 
 
 | Período | Observações horárias | Estações | Arquivos CSV | Execução completa |
 | :---: | :---: | :---: | :---: | :---: |
-| 2000 a nov/2026 | 90 milhões | 704 | 10.683 | 41 min, sem o download |
+| 2000 a nov/2026 | 90 milhões | 704 | 10.683 | 7 min, sem o download |
 
 ## Documentação
 
@@ -115,7 +115,7 @@ Sem informar anos, `download` busca de 2000 até o ano atual (cerca de 1,8 GB de
 - **Interrupção:** se o download parar no meio, rode o mesmo comando; ele continua de onde parou. O que está incompleto fica em `data/raw/inmet/.download/`, e a pasta do ano só aparece quando está completa.
 - **Anos já baixados** não são baixados nem alterados. O INMET atualiza o ano corrente ao longo do ano; para renová-lo, apague `data/raw/inmet/<ano>/` e `data/processed/observations/<ano>/`, baixe e processe de novo. Sem apagar a segunda, Parquets antigos podem sobrar, porque o nome deles inclui a data final do CSV, e a carga recusa o ano.
 - **Reprocessar** um ano substitui os Parquets dos mesmos arquivos.
-- **Processos:** o `process` usa até 8 processos, cada um com um arquivo por vez. Use `--workers N` para mudar; com `--workers 1`, tudo roda num processo só:
+- **Processos:** o `process` usa um processo por núcleo lógico da máquina, até 8, cada um com um arquivo por vez. Use `--workers N` para mudar; com `--workers 1`, tudo roda num processo só:
 
   ```bash
   uv run --locked python -m inmet_weather_pipeline.process --workers 4 2005 2024
@@ -176,7 +176,8 @@ Baixar e processar não exige banco. Para criar o PostgreSQL e as tabelas `core`
    uv run --locked --env-file .env python -m inmet_weather_pipeline.load 2005 2024
    ```
 
-- **Carga:** sem informar anos, `load` carrega todos os que têm Parquet de observações. Um ano recente, com cerca de 5 milhões de linhas, leva cerca de um minuto e meio; os 27 anos levaram 25 minutos e ocupam 13,5 GB em disco. Carregar de novo não duplica linhas.
+- **Carga:** sem informar anos, `load` carrega todos os que têm Parquet de observações. Um ano recente, com cerca de 5 milhões de linhas, leva cerca de 16 segundos; os 27 anos levaram 4min 46s e ocupam 13,3 GB em disco. Carregar de novo não duplica linhas.
+- **Conexões:** a carga usa uma conexão por núcleo lógico, até 8, cada uma com um arquivo por vez. Use `--workers N` para mudar. Com uma conexão só, os 27 anos levavam 24min 36s.
 - **Migrações:** os arquivos de `src/inmet_weather_pipeline/migrations/` rodam em ordem de nome, cada um na própria transação, e ficam registrados em `schema_migrations`. Rodar de novo aplica só os que faltam.
 - **Configuração:** o projeto não lê o `.env` sozinho; por isso o `--env-file`. `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_DB` são obrigatórias; `POSTGRES_HOST` e `POSTGRES_PORT` têm como padrão `127.0.0.1` e `5432`.
 - **Usuário, senha e banco** só valem na primeira subida, com o volume vazio. Mudar o `.env` depois não altera o banco já criado.
@@ -190,7 +191,8 @@ Para rodar tudo sem contêiner, com o `.env` criado, um script segue a ordem: ba
 ./run_pipeline.sh 2005 2024
 ```
 
-- **Sem informar anos**, baixa os que faltam e processa e carrega todos, inclusive os já processados. Com os 27 anos já baixados, levou 41 minutos: 16min 32s de processamento e 24min 36s de carga (Ryzen 7 5700X, WSL 2, em 01/01/2027).
+- **Sem informar anos**, baixa os que faltam e processa e carrega todos, inclusive os já processados. Com os 27 anos já baixados, leva cerca de 7 minutos: 2min 06s de processamento e 4min 46s de carga, com 8 processos e 8 conexões (Ryzen 7 5700X, WSL 2, em 02/01/2027). Sem paralelismo, eram 41 minutos.
+- **Do zero**, com o banco vazio e sem nenhum arquivo, levou cerca de 15 minutos: o download tomou 8min 02s e depende da conexão e do INMET.
 - **Tempo:** ao fim, mostra a duração de cada etapa e o total. A primeira falha interrompe a execução, e o resumo indica a etapa que não terminou.
 - **Painel:** depois do resumo, gera o [painel de monitoramento](#painel-de-monitoramento), mesmo se alguma etapa falhar.
 - **Banco:** continua no ar depois da execução. Para parar sem perder os dados, use `docker compose stop`.
@@ -226,7 +228,7 @@ O pipeline opera **sob demanda**: cada CSV é lido, validado, transformado e per
 | `InmetTransformer` | `Iterator[InmetFileRecord]` | `Iterator[TransformedFile]` (`pl.DataFrame` + `StationMetadata`) | Esquema fora da spec (`InvalidInmetSchemaError`) pula o arquivo com `warning`; valores inválidos viram `null` com `warning`; `-9999` e `""` viram `null` sem log. |
 | `QualityChecker` | `Iterator[TransformedFile]` | `Iterator[CheckedFile]` (observações limpas, quarentena e suspeitos) | Nenhuma linha é removida: valor impossível vira `null` e vai para a quarentena; valor suspeito fica e é registrado à parte. |
 | `ParquetWriter` | `Iterator[CheckedFile]` | Parquets em `data/processed/` | Escrita atômica (`.parquet.tmp` → `.parquet`); falhas de I/O interrompem o lote com `error` no log sem deixar arquivos parciais. |
-| `PostgresLoader` | Parquets de um ano em `data/processed/` | Linhas nas cinco tabelas `core` | A primeira falha desfaz só o arquivo atual e interrompe a carga, com o caminho dele em `error` no log; os anteriores continuam no banco. O ano é recusado antes de gravar se não tiver observações, se faltar o Parquet de metadados, quarentena ou suspeitos ou se um `file_id` se repetir. |
+| `PostgresLoader` | Parquets de um ano em `data/processed/` | Linhas nas cinco tabelas `core` | Uma falha desfaz só o arquivo com erro, com o caminho dele em `error` no log, e nenhum outro começa; os já carregados continuam no banco, e os em andamento terminam. O ano é recusado antes de gravar se não tiver observações, se faltar o Parquet de metadados, quarentena ou suspeitos ou se um `file_id` se repetir. |
 
 ### Resumos de execução
 
@@ -253,7 +255,7 @@ Execução concluída | comando=process | anos=1 | tempo=5.6s | cpu=42.3s | pico
 A carga registra um resumo por ano, com o tempo total:
 
 ```text
-Carga concluída | ano=2024 | arquivos=565 | linhas=4962960 | tempo=69.1s
+Carga concluída | ano=2024 | arquivos=565 | linhas=4962960 | tempo=16.4s
 ```
 
 A execução que não termina fica identificada: Ctrl+C gera `WARNING` (`Execução interrompida pelo usuário`) e um erro gera `ERROR` (`Execução falhou`, com o traceback). Se o processo principal for morto, só a linha de início aparece; se for um dos filhos, a execução falha com `BrokenProcessPool`. Em nenhum desses casos sai o resumo do ano em andamento.
@@ -289,7 +291,7 @@ A radiação é comparada com o máximo teórico para a posição do sol, por es
 - **Repetível:** recarregar um arquivo substitui todas as linhas dele (`DELETE` + `COPY`), sem duplicar. `stations` e `source_files` usam `ON CONFLICT DO UPDATE`, e uma estação só é atualizada pelo ano mais recente.
 - **Transação por arquivo:** observações, quarentena e suspeitos de um arquivo entram ou voltam atrás juntos. Os metadados do ano entram antes, em uma transação própria.
 - **Um Parquet por `file_id`:** dois Parquets da mesma estação e ano fazem a carga recusar o ano antes de gravar, mostrando os dois caminhos. Apague o que não vale e carregue de novo.
-- **Falhas:** a primeira interrompe a carga; os arquivos anteriores continuam no banco.
+- **Falhas:** depois da primeira, nenhum outro arquivo começa; os já carregados continuam no banco, e os que estavam em andamento nas outras conexões terminam.
 - **Independente:** `process` não chama a carga, e a carga não aplica migrações.
 
 ## Testes
@@ -303,7 +305,7 @@ uv run --locked pytest -q
 - `tests/download/`: iteração por ano, retomada, ZIP corrompido, falhas de rede e de disco, contra um servidor HTTP local que simula o portal.
 - `tests/extract/`: descoberta anual, leitura sob demanda, perfis históricos (2000, 2010, 2024), validações estruturais, monitoramento (`INFO`) e duplicatas de estação/ano.
 - `tests/transform/`: tipagem e padronização nos perfis históricos (`InmetTransformer`), metadados da estação, regras de nulos/conversão, regras da qualidade (`QualityChecker`), radiação fora de escala, tabela de limites de temperatura, escrita atômica e falhas de gravação (`ParquetWriter`) e resumos de execução.
-- `tests/load/`: conteúdo das cinco tabelas, recarga sem duplicar, ano mais recente da estação, `ROLLBACK` por arquivo, recusa de `file_id` repetido, log e linha de comando.
+- `tests/load/`: conteúdo das cinco tabelas, recarga sem duplicar, ano mais recente da estação, `ROLLBACK` por arquivo, recusa de `file_id` repetido, várias conexões, log e linha de comando.
 - `tests/dashboard/`: leitura dos logs (execuções, anos, desfechos e arquivos rotacionados), números e texto da página e comando.
 - `tests/test_process.py`: processamento de um ano, do CSV ao Parquet, resumo do ano e linha de comando.
 - `tests/test_monitoring.py` e `tests/test_logging_config.py`: início, fim, erro e Ctrl+C de uma execução, CPU e pico de RAM, e arquivo de log de cada comando.

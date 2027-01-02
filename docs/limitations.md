@@ -58,7 +58,7 @@ O pipeline trata os erros que dá para provar. Estes ficaram em `observations`:
 - **O painel depende dos logs.** Ele mostra o momento em que foi gerado, e o histórico vai só até onde os
   logs guardam: 20 MB por comando. Se o texto de uma mensagem mudar, o número dela pode sumir do painel.
 - **Execução local.** O banco roda no Docker da própria máquina, sem backup automático.
-- **Espaço em disco:** cerca de 7,5 GB de CSVs, 1,9 GB de Parquet e 13,5 GB no banco.
+- **Espaço em disco:** cerca de 7,5 GB de CSVs, 1,9 GB de Parquet e 13,3 GB no banco.
 
 ## Fora do escopo desta versão
 
