@@ -7,7 +7,18 @@
 
 Pipeline de engenharia de dados meteorológicos para as estações automáticas do **INMET**. Processa séries históricas anuais em lote com leitura sob demanda, padronização de esquemas entre perfis históricos, rastreabilidade por arquivo, persistência em Parquet e carga idempotente no **PostgreSQL**.
 
+## Documentação
+
+| Documento | Conteúdo |
+| --- | --- |
+| [Visão geral](docs/overview.md) | O caminho do dado, a organização do banco, as decisões principais e consultas de exemplo |
+| [Dicionário de dados](docs/data-dictionary.md) | Cada tabela e coluna, com tipo, unidade, faixa válida e rótulo original |
+| [Painel de monitoramento](docs/dashboard.md) | Imagens do painel da execução e como ler cada parte |
+| [Limitações](docs/limitations.md) | O que saber antes de usar os dados e o que ficou fora desta versão |
+
 ## Estado do pipeline
+
+Todas as etapas desta versão estão completas. O que ficou fora do escopo está em [Limitações](docs/limitations.md#fora-do-escopo-desta-versão).
 
 ```mermaid
 flowchart LR
@@ -31,9 +42,9 @@ flowchart LR
 | **2a. Transform — Tipos e esquema** | Implementada | Padronização dos perfis históricos (2000–2015 e 2020+), tipagem Polars (`OUTPUT_SCHEMA`), `observed_at` em UTC, metadados tipados (`StationMetadata`), linhagem (`file_id`) e resumo de execução no log. |
 | **2b. Transform — Qualidade** | Implementada | Anula os valores fisicamente impossíveis e a radiação fora de escala e registra os suspeitos (`QualityChecker`), com o valor original e a regra de cada um. |
 | **2c. Transform — Parquet** | Implementada | Gravação atômica (`ParquetWriter`) de observações por arquivo e, por ano, de metadados, quarentena e suspeitos em `data/processed/`, com resumo de execução no log. |
-| **3. Modelagem SQL** | Parcial | Tabelas do esquema `core` (`stations`, `source_files`, `observations`, `quarantine`, `suspects`) com restrições, criadas por migrações versionadas (`migrate.py`). Faltam as views de `analytics`. |
+| **3. Modelagem SQL** | Implementada | Tabelas do esquema `core` (`stations`, `source_files`, `observations`, `quarantine`, `suspects`) com restrições, criadas por migrações versionadas (`migrate.py`). |
 | **4. Load** | Implementada | Carga transacional e idempotente de `data/processed/` para as tabelas `core` (`PostgresLoader`), via `psycopg 3` e `COPY`, com uma transação por arquivo e resumo de execução no log. |
-| **5. Integração e Observabilidade** | Parcial | Tempo, CPU, RAM e desfecho de cada execução já vão para o log. O PostgreSQL local sobe com Docker Compose. Faltam coleta automática, CLI local unificada, CI e métricas de vazão e qualidade. |
+| **5. Integração e Observabilidade** | Implementada | Um script roda o pipeline inteiro (`run_pipeline.sh`), com o PostgreSQL local no Docker Compose. Tempo, CPU, RAM e desfecho de cada execução vão para o log, e um painel em HTML mostra tudo no navegador (`dashboard/`). |
 
 ## Início rápido
 
@@ -116,7 +127,7 @@ Baixar e processar não exige banco. Para criar o PostgreSQL e as tabelas `core`
    uv run --locked --env-file .env python -m inmet_weather_pipeline.load 2005 2024
    ```
 
-- **Carga:** sem informar anos, `load` carrega todos os que têm Parquet de observações. Um ano recente, com cerca de 5 milhões de linhas, leva pouco mais de um minuto; para os 27 anos, a estimativa é de 20 minutos e 12,5 GB em disco. Carregar de novo não duplica linhas.
+- **Carga:** sem informar anos, `load` carrega todos os que têm Parquet de observações. Um ano recente, com cerca de 5 milhões de linhas, leva cerca de um minuto e meio; os 27 anos levaram 25 minutos e ocupam 13,5 GB em disco. Carregar de novo não duplica linhas.
 - **Migrações:** os arquivos de `src/inmet_weather_pipeline/migrations/` rodam em ordem de nome, cada um na própria transação, e ficam registrados em `schema_migrations`. Rodar de novo aplica só os que faltam.
 - **Configuração:** o projeto não lê o `.env` sozinho; por isso o `--env-file`. `POSTGRES_USER`, `POSTGRES_PASSWORD` e `POSTGRES_DB` são obrigatórias; `POSTGRES_HOST` e `POSTGRES_PORT` têm como padrão `127.0.0.1` e `5432`.
 - **Usuário, senha e banco** só valem na primeira subida, com o volume vazio. Mudar o `.env` depois não altera o banco já criado.
@@ -130,9 +141,30 @@ Com o `.env` criado, um script roda tudo em ordem: banco, migrações, download,
 ./run_pipeline.sh 2005 2024
 ```
 
-- **Sem informar anos**, baixa os que faltam e processa e carrega todos, inclusive os já processados. Para os 27 anos já baixados, a estimativa é de 35 minutos.
+- **Sem informar anos**, baixa os que faltam e processa e carrega todos, inclusive os já processados. Com os 27 anos já baixados, levou 41 minutos: 16min 32s de processamento e 24min 36s de carga (Ryzen 7 5700X, WSL 2, em 01/01/2027).
 - **Tempo:** ao fim, mostra a duração de cada etapa e o total. A primeira falha interrompe a execução, e o resumo indica a etapa que não terminou.
+- **Painel:** depois do resumo, gera o [painel de monitoramento](#painel-de-monitoramento), mesmo se alguma etapa falhar.
 - **Banco:** continua no ar depois da execução. Para parar sem perder os dados, use `docker compose stop`.
+
+### Painel de monitoramento
+
+Lê os logs e gera uma página com o andamento do pipeline, sem usar o banco nem a internet:
+
+```bash
+uv run --locked python -m inmet_weather_pipeline.dashboard
+```
+
+Abra `reports/pipeline.html` no navegador:
+
+[![Painel com o resumo do processamento e o tempo de cada etapa por ano](docs/images/dashboard-processing.png)](docs/dashboard.md)
+
+A página mostra:
+
+- **Processamento:** anos prontos, linhas por segundo, rejeitados, avisos, tempo por ano e etapa e valores anulados e suspeitos.
+- **Carga:** anos e linhas carregados e tempo de cada ano.
+- **Últimas execuções** de todos os comandos, com a situação, a duração e o erro, se houver.
+
+O comando pode rodar com o pipeline em andamento. A página é um retrato do momento: para atualizar, gere de novo e recarregue no navegador. Ela fica fora do git. As outras partes, com explicação, estão em [Painel de monitoramento](docs/dashboard.md).
 
 ## Arquitetura e contratos
 
@@ -223,6 +255,7 @@ uv run --locked pytest -q
 - `tests/extract/`: descoberta anual, leitura sob demanda, perfis históricos (2000, 2010, 2024), validações estruturais, monitoramento (`INFO`) e duplicatas de estação/ano.
 - `tests/transform/`: tipagem e padronização nos perfis históricos (`InmetTransformer`), metadados da estação, regras de nulos/conversão, regras da qualidade (`QualityChecker`), radiação fora de escala, tabela de limites de temperatura, escrita atômica e falhas de gravação (`ParquetWriter`) e resumos de execução.
 - `tests/load/`: conteúdo das cinco tabelas, recarga sem duplicar, ano mais recente da estação, `ROLLBACK` por arquivo, recusa de `file_id` repetido, log e linha de comando.
+- `tests/dashboard/`: leitura dos logs (execuções, anos, desfechos e arquivos rotacionados), números e texto da página e comando.
 - `tests/test_process.py`: processamento de um ano, do CSV ao Parquet, resumo do ano e linha de comando.
 - `tests/test_monitoring.py` e `tests/test_logging_config.py`: início, fim, erro e Ctrl+C de uma execução, CPU e pico de RAM, e arquivo de log de cada comando.
 
@@ -230,10 +263,10 @@ Os testes da carga sobem um PostgreSQL 18 descartável, com porta aleatória e d
 
 Ainda sem testes próprios: `migrate.py` e `PostgresConfig`, usados só de forma indireta pelos testes da carga.
 
-## Escopo e decisões em aberto
+## Escopo
 
-- **Escopo operacional:** execução local via `uv`, com Docker Compose apenas para o PostgreSQL. Análises exploratórias, modelos de ML e dashboards ficam em projetos consumidores externos.
-- **Em aberto:** tratamento da radiação alta à noite, dos picos isolados de dia e do sensor zerado, e definição de dia (UTC vs. horário local) nas agregações analíticas.
+- **Escopo operacional:** execução local via `uv`, com Docker Compose apenas para o PostgreSQL. Análises exploratórias, modelos de ML e painéis sobre os dados meteorológicos ficam em projetos consumidores externos; o painel daqui mostra só a execução do pipeline.
+- **Fora desta versão:** views de análise, execução agendada e CI. A lista completa e os problemas conhecidos dos dados estão em [Limitações](docs/limitations.md).
 
 ## Estrutura do projeto
 
@@ -243,6 +276,8 @@ inmet_weather_pipeline/
 │   ├── raw/inmet/<ano>/          # CSVs originais do INMET (imutáveis)
 │   └── processed/                # Parquets: observations/, station_metadata/, quarantine/ e suspects/
 ├── logs/                         # Logs rotativos, um arquivo por comando
+├── reports/                      # Painel gerado dos logs (fora do git)
+├── docs/                         # Visão geral, dicionário de dados, painel e limitações
 ├── reference/                    # Limites de temperatura por estação e mês (versionado)
 ├── src/inmet_weather_pipeline/
 │   ├── config.py                 # Caminhos padrão (DataPaths) e conexão com o banco (PostgresConfig)
@@ -254,6 +289,7 @@ inmet_weather_pipeline/
 │   ├── migrate.py                # Comando que aplica as migrações no PostgreSQL
 │   ├── migrations/               # Migrações SQL, em ordem de nome
 │   ├── contracts/                # Colunas e chaves, registros, schemas Polars e nomes das regras
+│   ├── dashboard/                # Painel: leitura dos logs (log_reader.py), página (page.py) e visual (template.html)
 │   ├── download/                 # Download dos ZIPs anuais (downloader.py) e seu comando
 │   ├── extract/                  # Descoberta (discovery.py) e leitura (extractor.py)
 │   ├── load/                     # Carga no PostgreSQL (loader.py), upserts em sql/ e seu comando
@@ -261,7 +297,7 @@ inmet_weather_pipeline/
 │       └── quality/              # Verificação (checker.py), regras (rules.py), radiação e limites
 ├── tests/                        # Suíte pytest espelhando src/
 ├── main.py                       # Baixa os anos que faltam e processa todos
-├── run_pipeline.sh               # Roda tudo em ordem, do banco à carga, com o tempo de cada etapa
+├── run_pipeline.sh               # Roda tudo em ordem, do banco à carga, com o tempo de cada etapa e o painel
 ├── compose.yaml                  # PostgreSQL local
 ├── .env.example                  # Modelo das variáveis do banco
 ├── pyproject.toml

@@ -43,10 +43,12 @@ já estejam implementadas.
 | `src/inmet_weather_pipeline/contracts/` | Contratos de dados entre as etapas: colunas (`Col`, `SOURCE_LABELS` e as chaves `STATION_CODE`, `FILE_ID` e `OBSERVED_AT`, em `columns.py`), registros e formato do `file_id` (`InmetFileRecord`, `StationMetadata`, `TransformedFile`, `CheckedFile`, em `records.py`), esquemas gravados e nomes das regras da qualidade (`OUTPUT_SCHEMA`, `QUALITY_RECORD_SCHEMA`, `Rule`, em `schema.py`). Entra aqui o que duas etapas compartilham ou o que é gravado para outra ler. |
 | `src/inmet_weather_pipeline/config.py` | Caminhos de dados e de logs (`DataPaths`), relativos à raiz do repositório, e conexão com o PostgreSQL (`PostgresConfig`), lida das variáveis de ambiente. |
 | `src/inmet_weather_pipeline/exceptions.py` | Exceções de domínio; declarar uma classe não comprova seu uso. |
+| `src/inmet_weather_pipeline/dashboard/` | Painel de monitoramento: lê `logs/` e grava `reports/pipeline.html`, sem banco nem rede. `log_reader.py` reconhece as mensagens pelo texto, `page.py` monta os gráficos e as tabelas e `template.html` tem só o visual. Ao mudar uma mensagem de log de uma etapa, confira as constantes de `log_reader.py`. Comando: `python -m inmet_weather_pipeline.dashboard`. |
 | `src/inmet_weather_pipeline/logging_config.py` | Configuração de logging (`configure_logging`). |
-| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, `tests/transform/` cobre a Transform, a qualidade, a tabela de limites e o `ParquetWriter`, e `tests/load/` cobre a Load e seu comando. `tests/test_process.py` cobre o `process.py`. `tests/load/conftest.py` sobe um PostgreSQL descartável no Docker, sem usar o `.env` nem o banco do projeto; sem Docker, os testes com banco são pulados. `migrate.py` e `PostgresConfig` ainda não têm testes próprios. Os nomes dos arquivos de teste são únicos entre as subpastas, porque não há `__init__.py` nelas; por isso, não importe nada de `conftest`. |
+| `tests/` | Suíte pytest. `conftest.py` tem as fixtures de CSVs sintéticos, diretórios temporários e o relógio falso (`clock`) dos testes de tempo; os testes da Transform montam `InmetFileRecord` em memória com as mesmas fixtures. As subpastas espelham o src: `tests/download/` cobre o download contra um servidor HTTP local, sem internet, `tests/extract/` cobre descoberta, leitura, erros, contratos, monitoramento e perfis históricos do Extract, `tests/transform/` cobre a Transform, a qualidade, a tabela de limites e o `ParquetWriter`, `tests/load/` cobre a Load e seu comando, e `tests/dashboard/` cobre o painel. `tests/test_process.py` cobre o `process.py`. `tests/load/conftest.py` sobe um PostgreSQL descartável no Docker, sem usar o `.env` nem o banco do projeto; sem Docker, os testes com banco são pulados. `migrate.py` e `PostgresConfig` ainda não têm testes próprios. Os nomes dos arquivos de teste são únicos entre as subpastas, porque não há `__init__.py` nelas; por isso, não importe nada de `conftest`. |
+| `docs/` | Documentação para quem usa o projeto: `overview.md` (visão geral e consultas), `data-dictionary.md` (tabelas, colunas, unidades e regras), `dashboard.md` (como ler o painel, com capturas em `images/`) e `limitations.md` (limites dos dados e do pipeline). `extract-monitoramento.md` é uma nota local antiga, fora do git. |
 | `main.py` | Script do autor que baixa os anos que faltam e processa todos. |
-| `run_pipeline.sh` | Roda em ordem banco (`docker compose`), `migrate`, `download`, `process` e `load`, cada um como comando separado, e mostra o tempo de cada etapa. Para na primeira falha. Usa o `.env` e grava no banco do projeto: não execute sem pedido. Uso: `./run_pipeline.sh [ano ...]`. |
+| `run_pipeline.sh` | Roda em ordem banco (`docker compose`), `migrate`, `download`, `process` e `load`, cada um como comando separado, e mostra o tempo de cada etapa. Para na primeira falha. No fim, mesmo com falha, gera o painel (`dashboard`). Usa o `.env` e grava no banco do projeto: não execute sem pedido. Uso: `./run_pipeline.sh [ano ...]`. |
 | `reference/` | Tabelas versionadas usadas pelo pipeline: `temperature_limits.csv`, exigida pelo `process`. Não regenere sem pedido. |
 | `data/raw/` | Dados brutos imutáveis. Não use arquivos reais como requisito de testes unitários. |
 | `data/processed/` | Destino dos dados processados; não regenere durante auditoria. |
@@ -59,16 +61,16 @@ das colunas, em inglês e snake_case (o valor é igual ao nome). Os rótulos
 originais do INMET, com acentos e unidades e variando entre os perfis, ficam
 em `SOURCE_LABELS` e só são usados na padronização da Transform.
 
-Não há pasta `docs/` nem `tests/README.md`: contratos, decisões em aberto e
-resumo da suíte ficam nas seções do `README.md`, e o plano detalhado da
-Transform fica em `planning/`. Ao revisar, trate os dois como mais fontes a
-comparar com testes e código, e registre divergências em vez de corrigi-las
-sem pedido.
+Contratos e resumo da suíte ficam no `README.md`. A visão geral, o dicionário
+de dados e as limitações ficam em `docs/`, e o plano detalhado de cada camada,
+em `planning/`. Não há `tests/README.md`. Ao revisar, trate todos como mais
+fontes a comparar com testes e código, e registre divergências em vez de
+corrigi-las sem pedido.
 
 O download, a Transform de tipos e esquema, a qualidade, a gravação em
 Parquet e a Load já existem e seguem o mesmo fluxo de revisão. As tabelas
-`core` e o executor de migrações também. As views de `analytics` são etapa
-pendente, não bug. Não crie uma camada nova durante a revisão de outra.
+`core` e o executor de migrações também. As views de `analytics`,
+o agendamento e a CI estão fora do escopo desta versão, não são bug. Não crie uma camada nova durante a revisão de outra.
 
 ## Etapa 1 — revisão da camada
 
@@ -208,6 +210,7 @@ Prefira o ambiente existente e não atualize dependências para contornar falhas
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/extract
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/transform
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/load  # com banco: exige Docker
+.venv/bin/python -B -m pytest -q -p no:cacheprovider tests/dashboard
 .venv/bin/python -B -m pytest -q -p no:cacheprovider tests/test_process.py
 .venv/bin/python -B -m pytest -q -p no:cacheprovider
 
