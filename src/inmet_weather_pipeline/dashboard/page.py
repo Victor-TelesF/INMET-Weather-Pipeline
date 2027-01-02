@@ -11,7 +11,7 @@ from html import escape
 from pathlib import Path
 from string import Template
 
-from inmet_weather_pipeline.dashboard.log_reader import Run, Status
+from inmet_weather_pipeline.dashboard.log_reader import ProcessedYear, Run, Status
 
 
 TEMPLATE = Path(__file__).parent/"template.html"
@@ -171,6 +171,20 @@ def run_line(run: Run) -> str:
     return f'<p class="note">{escape(" · ".join(parts))}</p>'
 
 
+def stage_shares(year: ProcessedYear) -> list[float]:
+    """Divide o tempo real do ano entre as etapas, conforme o trabalho de cada uma.
+
+    No log, o tempo de uma etapa soma todos os processos e pode passar do tempo
+    real. Aqui, a soma das etapas é sempre o tempo real.
+
+    Returns:
+        Segundos de Extract, tipos, qualidade e gravação, nessa ordem.
+    """
+    work = [year.extract_s, year.types_s, year.quality_s, year.write_s]
+    total = sum(work)
+    return [year.total_s * part / total if total else 0.0 for part in work]
+
+
 def processing_section(run: Run | None, available: int) -> str:
     """Monta a parte do processamento, com a execução mais recente."""
     if run is None:
@@ -181,12 +195,8 @@ def processing_section(run: Run | None, available: int) -> str:
     rows = sum(item.rows for item in done)
     elapsed = sum(item.total_s for item in done)
     rejected = sum(item.rejected for item in done)
-    stages = [
-        ("Extract", [item.extract_s for item in done]),
-        ("Tipos", [item.types_s for item in done]),
-        ("Qualidade", [item.quality_s for item in done]),
-        ("Gravação", [item.write_s for item in done]),
-    ]
+    names = ("Extract", "Tipos", "Qualidade", "Gravação")
+    stages = list(zip(names, zip(*(stage_shares(item) for item in done))))
     numbers = tiles([
         ("Anos processados", progress(len(done), run, available)),
         ("Linhas", compact(rows)),
@@ -197,8 +207,7 @@ def processing_section(run: Run | None, available: int) -> str:
         ("Pico de RAM", run.peak_ram or "–"),
     ])
     details = table(
-        ("Ano", "Arquivos", "Rejeitados", "Linhas", "Extract", "Tipos", "Qualidade",
-         "Gravação", "Total", "Anulados", "Suspeitos", "Regras"),
+        ("Ano", "Arquivos", "Rejeitados", "Linhas", *names, "Tempo real", "Anulados", "Suspeitos", "Regras"),
         [
             (
                 str(item.year), number(item.files), number(item.rejected),
@@ -213,7 +222,8 @@ def processing_section(run: Run | None, available: int) -> str:
     return (
         run_line(run) + numbers
         + "<h3>Onde o tempo é gasto</h3>"
-        '<p class="note">Segundos por ano, em cada etapa.</p>'
+        '<p class="note">Tempo real de cada ano, dividido conforme o trabalho'
+        " de cada etapa.</p>"
         + column_chart("Tempo de processamento por ano e etapa", years, stages, seconds)
         + "<h3>Valores anulados</h3>"
         '<p class="note">Impossíveis ou de radiação fora de escala.'
@@ -228,7 +238,9 @@ def processing_section(run: Run | None, available: int) -> str:
             "Valores suspeitos por ano", years,
             [("Suspeitos", [item.suspects for item in done])], number,
         )
-        + f"<details><summary>Ver os números de cada ano</summary>{details}</details>"
+        + "<details><summary>Ver os números de cada ano</summary>"
+        '<p class="note">O tempo de cada etapa soma todos os processos e pode passar'
+        f" do tempo real do ano.</p>{details}</details>"
     )
 
 
