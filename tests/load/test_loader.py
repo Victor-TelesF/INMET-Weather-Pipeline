@@ -6,6 +6,9 @@ restrições são o comportamento testado.
 
 import logging
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
@@ -52,7 +55,17 @@ def station_names(conn):
 
 @pytest.fixture
 def load(conn, processed):
-    return PostgresLoader(conn, processed).load_year
+    """Carga com uma conexão só: um arquivo por vez, em ordem."""
+    return PostgresLoader([conn], processed).load_year
+
+
+@pytest.fixture
+def connect(postgres):
+    """Abre conexões extras, fechadas ao fim do teste."""
+    with ExitStack() as stack:
+        yield lambda **options: stack.enter_context(
+            psycopg.connect(**postgres, **options)
+        )
 
 
 # --- conteúdo gravado --------------------------------------------------------
@@ -298,6 +311,93 @@ def test_load_can_be_repeated_after_a_failure(conn, load, write_year):
 
     assert load(2024) == 2
     assert temps(conn, "A002") == [2.5]
+
+
+# --- várias conexões ---------------------------------------------------------
+
+
+def table_rows(conn):
+    return {
+        table: sorted(conn.execute(f"SELECT t::text FROM core.{table} AS t").fetchall())
+        for table in TABLES
+    }
+
+
+def test_several_connections_load_the_same_as_one(
+    conn, connect, load, write_year, processed,
+):
+    stations = {f"A{number:03}": [number + 0.5, None] for number in range(1, 21)}
+    write_year(
+        2024,
+        stations,
+        quarantine=[quality_row(station, 2024, 99.5) for station in stations],
+        suspects=[quality_row("A007", 2024, 40.5, rule="station_history")],
+    )
+    assert load(2024) == 40
+    expected = table_rows(conn)
+    conn.execute("TRUNCATE core.stations CASCADE")
+
+    loader = PostgresLoader([connect(autocommit=True) for _ in range(4)], processed)
+
+    assert loader.load_year(2024) == 40
+    assert table_rows(conn) == expected
+    # A recarga também não duplica.
+    assert loader.load_year(2024) == 40
+    assert table_rows(conn) == expected
+
+
+def wait_until(condition):
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline, "a condição esperada não aconteceu"
+        time.sleep(0.01)
+
+
+def test_failure_lets_the_running_file_finish_and_starts_no_other(
+    conn, connect, load, write_year, processed, caplog,
+):
+    stations = ("A001", "A002", "A003", "A004")
+    write_year(2024, dict.fromkeys(stations, [1.5]))
+    load(2024)
+    folder = write_year(2024, dict.fromkeys(stations, [10.5]))
+    repeat_last_hour(folder / "A001.parquet")
+    caplog.clear()
+
+    # Travar as linhas antigas segura a carga de A001 e de A002 no DELETE.
+    locks = {}
+    for station in ("A001", "A002"):
+        locks[station] = connect()
+        locks[station].execute(
+            "SELECT FROM core.observations WHERE station_code = %s FOR UPDATE",
+            (station,),
+        )
+
+    def waiting():
+        query = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+        return conn.execute(query).fetchone()[0]
+
+    loader = PostgresLoader([connect(autocommit=True) for _ in range(2)], processed)
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            result = pool.submit(loader.load_year, 2024)
+            wait_until(lambda: waiting() == 2)  # os dois ao mesmo tempo
+            locks["A001"].rollback()
+            wait_until(lambda: "Falha na carga" in caplog.text)
+        finally:
+            for lock in locks.values():
+                lock.rollback()
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            result.result(timeout=10)
+
+    assert temps(conn, "A001") == [1.5]  # com erro: a carga antiga continua
+    assert temps(conn, "A002") == [10.5]  # em andamento: terminou
+    assert temps(conn, "A003") == [1.5]  # seguintes: não tentados
+    assert temps(conn, "A004") == [1.5]
+
+
+def test_loader_without_connections_is_refused(processed):
+    with pytest.raises(ValueError, match="conexão"):
+        PostgresLoader([], processed)
 
 
 # --- arquivos do ano ---------------------------------------------------------

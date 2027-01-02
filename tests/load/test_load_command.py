@@ -3,6 +3,7 @@
 import logging
 import sys
 
+import psycopg
 import pytest
 
 import inmet_weather_pipeline.monitoring as monitoring_module
@@ -96,6 +97,33 @@ def test_command_keeps_the_loaded_files_after_a_failure(
         run_main("2005", "2024")
 
     assert loaded_years(conn) == [2005]
+
+
+def test_command_opens_one_connection_per_worker_and_closes_them(
+    run_main, database_env, conn, write_year, monkeypatch,
+):
+    write_year(2024, {"A001": [1.0], "A002": [2.0]})
+    opened = []
+    connect = psycopg.connect
+
+    def tracked_connect(**settings):
+        opened.append(connect(**settings))
+        return opened[-1]
+
+    monkeypatch.setattr(psycopg, "connect", tracked_connect)
+
+    run_main("--workers", "3", "2024")
+
+    assert [connection.closed for connection in opened] == [True] * 3
+    assert loaded_years(conn) == [2024]
+
+
+def test_command_rejects_zero_workers(run_main, capsys):
+    with pytest.raises(SystemExit) as error:
+        run_main("--workers", "0", "2024")
+
+    assert error.value.code == 2
+    assert "--workers" in capsys.readouterr().err
 
 
 def test_command_without_any_year_only_warns(run_main, processed, caplog):

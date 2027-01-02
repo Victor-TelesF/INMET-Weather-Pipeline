@@ -1,7 +1,11 @@
 """Carga dos Parquets de um ano nas tabelas ``core`` do PostgreSQL."""
 
 import logging
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import SimpleQueue
+from threading import Event
 from time import perf_counter
 
 import polars as pl
@@ -20,32 +24,39 @@ SQL_DIR = Path(__file__).parent/"sql"
 class PostgresLoader:
     """Carrega os Parquets de ``data/processed/`` no PostgreSQL, um ano por vez.
 
-    Repetir a carga de um ano não duplica linhas. As tabelas precisam existir:
-    são criadas pelo ``migrate``.
+    Os arquivos do ano são divididos entre as conexões, cada uma com um arquivo
+    por vez. São threads, e não processos, porque quase todo o tempo é espera
+    pelo banco. Repetir a carga de um ano não duplica linhas. As tabelas
+    precisam existir: são criadas pelo ``migrate``.
     """
 
     def __init__(
         self,
-        conn: psycopg.Connection,
+        conns: Sequence[psycopg.Connection],
         source: Path = DataPaths.processed,
     ) -> None:
-        """Guarda a conexão e a origem, sem ler arquivos nem consultar o banco.
+        """Guarda as conexões e a origem, sem ler arquivos nem consultar o banco.
 
         Args:
-            conn: Conexão aberta com ``autocommit=True``. Quem cria a conexão
-                também a fecha.
+            conns: Conexões abertas com ``autocommit=True``, uma por arquivo
+                carregado ao mesmo tempo. Quem as cria também as fecha.
             source: Pasta raiz dos Parquets.
+
+        Raises:
+            ValueError: Se ``conns`` estiver vazio.
         """
-        self._conn = conn
+        if not conns:
+            raise ValueError("A carga precisa de ao menos uma conexão")
+        self._conns = conns
         self._source = source
 
     def load_year(self, year: int) -> int:
         """Carrega um ano: estações, arquivos de origem e observações.
 
         Cada arquivo de observações tem a própria transação, com a quarentena e
-        os suspeitos dele. A primeira falha interrompe a carga: os arquivos
-        anteriores continuam no banco e os seguintes não são tentados. Ao fim,
-        registra um resumo INFO do ano.
+        os suspeitos dele. Depois da primeira falha, nenhum outro arquivo começa:
+        os já carregados continuam no banco, e os que estavam em andamento nas
+        outras conexões terminam. Ao fim, registra um resumo INFO do ano.
 
         Args:
             year: Ano a carregar.
@@ -65,28 +76,14 @@ class PostgresLoader:
         quarantine = self._read_year_table("quarantine", year)
         suspects = self._read_year_table("suspects", year)
 
-        with self._conn.transaction():
-            self._upsert_stations(metadata)
-            self._upsert_source_files(metadata)
+        # Confirmada antes dos arquivos, para as outras conexões enxergarem as
+        # linhas que as chaves estrangeiras exigem.
+        conn = self._conns[0]
+        with conn.transaction():
+            self._upsert_stations(conn, metadata)
+            self._upsert_source_files(conn, metadata)
 
-        row_count = 0
-        for file_id, path in paths.items():
-            try:
-                observations = pl.read_parquet(path)
-                self._replace_file(
-                    observations,
-                    quarantine.filter(pl.col(FILE_ID) == file_id),
-                    suspects.filter(pl.col(FILE_ID) == file_id),
-                )
-            except (OSError, pl.exceptions.PolarsError, psycopg.Error) as error:
-                logger.error(
-                    "Falha na carga | arquivo=%s | erro=%s | motivo=%s",
-                    path,
-                    type(error).__name__,
-                    error,
-                )
-                raise
-            row_count += observations.height
+        row_count = self._load_files(paths, quarantine, suspects)
 
         logger.info(
             "Carga concluída | ano=%d | arquivos=%d | linhas=%d | tempo=%.1fs",
@@ -96,6 +93,88 @@ class PostgresLoader:
             perf_counter() - start,
         )
         return row_count
+
+    def _load_files(
+        self,
+        paths: dict[str, Path],
+        quarantine: pl.DataFrame,
+        suspects: pl.DataFrame,
+    ) -> int:
+        """Carrega os arquivos do ano, um por vez em cada conexão.
+
+        Os arquivos começam na ordem de ``paths``. Com uma conexão só, também
+        terminam nessa ordem.
+
+        Args:
+            paths: Parquet de observações de cada ``file_id``.
+            quarantine: Valores anulados do ano.
+            suspects: Valores suspeitos do ano.
+
+        Returns:
+            Quantidade de observações carregadas.
+        """
+        idle: SimpleQueue[psycopg.Connection] = SimpleQueue()
+        for conn in self._conns:
+            idle.put(conn)
+        stop = Event()
+
+        def load_file(file_id: str, path: Path) -> int:
+            # Cancelar pelo executor seria tarde: outro arquivo poderia começar
+            # entre a falha e o cancelamento.
+            if stop.is_set():
+                return 0
+            conn = idle.get()
+            try:
+                return self._load_file(
+                    conn,
+                    path,
+                    quarantine.filter(pl.col(FILE_ID) == file_id),
+                    suspects.filter(pl.col(FILE_ID) == file_id),
+                )
+            except BaseException:
+                stop.set()
+                raise
+            finally:
+                idle.put(conn)
+
+        with ThreadPoolExecutor(len(self._conns)) as pool:
+            try:
+                return sum(pool.map(load_file, paths.keys(), paths.values()))
+            except BaseException:
+                # O Ctrl+C chega só aqui, na thread principal.
+                stop.set()
+                raise
+
+    def _load_file(
+        self,
+        conn: psycopg.Connection,
+        path: Path,
+        quarantine: pl.DataFrame,
+        suspects: pl.DataFrame,
+    ) -> int:
+        """Carrega um Parquet de observações e, se falhar, registra o arquivo.
+
+        Args:
+            conn: Conexão usada só por este arquivo durante a carga.
+            path: Parquet de observações.
+            quarantine: Valores anulados desse arquivo.
+            suspects: Valores suspeitos desse arquivo.
+
+        Returns:
+            Quantidade de observações carregadas.
+        """
+        try:
+            observations = pl.read_parquet(path)
+            self._replace_file(conn, observations, quarantine, suspects)
+        except (OSError, pl.exceptions.PolarsError, psycopg.Error) as error:
+            logger.error(
+                "Falha na carga | arquivo=%s | erro=%s | motivo=%s",
+                path,
+                type(error).__name__,
+                error,
+            )
+            raise
+        return observations.height
 
     def _observation_paths(self, year: int) -> dict[str, Path]:
         """Associa cada ``file_id`` do ano ao seu Parquet de observações.
@@ -130,32 +209,41 @@ class PostgresLoader:
         """Lê uma tabela do ano, como ``quarantine/2024.parquet``."""
         return pl.read_parquet(self._source/name/f"{year}.parquet")
 
-    def _upsert_stations(self, metadata: pl.DataFrame) -> None:
+    def _upsert_stations(
+        self, conn: psycopg.Connection, metadata: pl.DataFrame
+    ) -> None:
         """Insere ou atualiza ``core.stations``.
 
         Uma estação só é atualizada se ``core.source_files`` não tiver um ano
         maior para ela. Precisa rodar antes de ``_upsert_source_files``.
 
         Args:
+            conn: Conexão com a transação aberta.
             metadata: Metadados do ano, no esquema ``STATION_METADATA_SCHEMA``.
         """
-        self._upsert("upsert_stations.sql", metadata)
+        self._upsert(conn, "upsert_stations.sql", metadata)
 
-    def _upsert_source_files(self, metadata: pl.DataFrame) -> None:
+    def _upsert_source_files(
+        self, conn: psycopg.Connection, metadata: pl.DataFrame
+    ) -> None:
         """Insere ou atualiza ``core.source_files``, uma linha por CSV.
 
         Args:
+            conn: Conexão com a transação aberta.
             metadata: Metadados do ano, no esquema ``STATION_METADATA_SCHEMA``.
         """
-        self._upsert("upsert_source_files.sql", metadata)
+        self._upsert(conn, "upsert_source_files.sql", metadata)
 
-    def _upsert(self, filename: str, metadata: pl.DataFrame) -> None:
+    def _upsert(
+        self, conn: psycopg.Connection, filename: str, metadata: pl.DataFrame
+    ) -> None:
         """Executa um arquivo de ``sql/`` uma vez por linha dos metadados.
 
         Cada coluna vira um parâmetro com o mesmo nome, e ``year`` sai do
         ``file_id``. O psycopg ignora as colunas que o SQL não usa.
 
         Args:
+            conn: Conexão com a transação aberta.
             filename: Nome do arquivo SQL.
             metadata: Metadados do ano, no esquema ``STATION_METADATA_SCHEMA``.
         """
@@ -163,11 +251,12 @@ class PostgresLoader:
             year=pl.col(FILE_ID).str.split("_").list.get(1).cast(pl.Int16)
         ).to_dicts()
 
-        with self._conn.cursor() as cur:
+        with conn.cursor() as cur:
             cur.executemany((SQL_DIR/filename).read_bytes(), rows)
 
     def _replace_file(
         self,
+        conn: psycopg.Connection,
         observations: pl.DataFrame,
         quarantine: pl.DataFrame,
         suspects: pl.DataFrame,
@@ -179,6 +268,7 @@ class PostgresLoader:
         primária.
 
         Args:
+            conn: Conexão sem transação aberta.
             observations: Observações do arquivo, no esquema ``OUTPUT_SCHEMA``.
             quarantine: Valores anulados desse mesmo arquivo.
             suspects: Valores suspeitos desse mesmo arquivo.
@@ -186,29 +276,26 @@ class PostgresLoader:
         station_code = observations.item(0, STATION_CODE)
         file_id = observations.item(0, FILE_ID)
 
-        with self._conn.transaction():
-            self._conn.execute(
+        with conn.transaction():
+            conn.execute(
                 "DELETE FROM core.observations WHERE station_code = %s AND file_id = %s",
                 (station_code, file_id),
             )
-            self._conn.execute(
-                "DELETE FROM core.quarantine WHERE file_id = %s", (file_id,)
-            )
-            self._conn.execute(
-                "DELETE FROM core.suspects WHERE file_id = %s", (file_id,)
-            )
+            conn.execute("DELETE FROM core.quarantine WHERE file_id = %s", (file_id,))
+            conn.execute("DELETE FROM core.suspects WHERE file_id = %s", (file_id,))
 
-            self._copy("observations", observations)
-            self._copy("quarantine", quarantine)
-            self._copy("suspects", suspects)
+            self._copy(conn, "observations", observations)
+            self._copy(conn, "quarantine", quarantine)
+            self._copy(conn, "suspects", suspects)
 
-    def _copy(self, table: str, frame: pl.DataFrame) -> None:
+    def _copy(self, conn: psycopg.Connection, table: str, frame: pl.DataFrame) -> None:
         """Envia um DataFrame a uma tabela com ``COPY``, em CSV.
 
         O comando lista as colunas de ``frame``, porque a ordem no Parquet é
         diferente da ordem na tabela.
 
         Args:
+            conn: Conexão com a transação aberta.
             table: Nome da tabela, sem o schema ``core``.
             frame: Linhas a enviar. Sem nenhuma linha, nada é copiado.
         """
@@ -216,5 +303,5 @@ class PostgresLoader:
             sql.Identifier("core", table),
             sql.SQL(", ").join(map(sql.Identifier, frame.columns)),
         )
-        with self._conn.cursor() as cur, cur.copy(query) as copy:
+        with conn.cursor() as cur, cur.copy(query) as copy:
             copy.write(frame.write_csv(include_header=False))
