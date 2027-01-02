@@ -122,6 +122,18 @@ Baixar e processar não exige banco. Para criar o PostgreSQL e as tabelas `core`
 - **Usuário, senha e banco** só valem na primeira subida, com o volume vazio. Mudar o `.env` depois não altera o banco já criado.
 - **Dados:** `docker compose down` mantém os dados; `docker compose down -v` os apaga. A porta só aceita conexões da própria máquina.
 
+### Pipeline completo
+
+Com o `.env` criado, um script roda tudo em ordem: banco, migrações, download, processamento e carga.
+
+```bash
+./run_pipeline.sh 2005 2024
+```
+
+- **Sem informar anos**, baixa os que faltam e processa e carrega todos, inclusive os já processados. Para os 27 anos já baixados, a estimativa é de 35 minutos.
+- **Tempo:** ao fim, mostra a duração de cada etapa e o total. A primeira falha interrompe a execução, e o resumo indica a etapa que não terminou.
+- **Banco:** continua no ar depois da execução. Para parar sem perder os dados, use `docker compose stop`.
+
 ## Arquitetura e contratos
 
 O pipeline opera **sob demanda**: cada CSV é lido, validado, transformado e persistido um por vez, mantendo o consumo de memória constante ao longo do lote. As etapas não importam umas às outras: compartilham só `contracts/`, `config.py` e `exceptions.py`, e quem as encadeia, do CSV ao Parquet, é `process.py`. A carga é um comando à parte, que depende só dos Parquets.
@@ -249,6 +261,7 @@ inmet_weather_pipeline/
 │       └── quality/              # Verificação (checker.py), regras (rules.py), radiação e limites
 ├── tests/                        # Suíte pytest espelhando src/
 ├── main.py                       # Baixa os anos que faltam e processa todos
+├── run_pipeline.sh               # Roda tudo em ordem, do banco à carga, com o tempo de cada etapa
 ├── compose.yaml                  # PostgreSQL local
 ├── .env.example                  # Modelo das variáveis do banco
 ├── pyproject.toml
