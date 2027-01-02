@@ -216,7 +216,7 @@ def process_year(
     cada etapa soma o trabalho de todos os processos, então o ``tempo`` deles
     pode passar do tempo real. Ao fim, registra um resumo INFO do ano: arquivos
     gravados, tempo real, CPU de todos os processos, ``uso_cpu`` (100% equivale
-    a um núcleo) e o pico de RAM do processo principal, sem os filhos.
+    a um núcleo) e o pico de RAM desde o início da execução (``peak_ram``).
 
     Uma falha de gravação interrompe o ano, sem as tabelas dele nem resumos. Os
     Parquets de observações já gravados ficam no disco.

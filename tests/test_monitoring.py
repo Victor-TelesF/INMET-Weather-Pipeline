@@ -5,7 +5,9 @@ Os relógios são falsos e só avançam quando o teste manda.
 
 import logging
 import re
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -136,6 +138,52 @@ def test_peak_ram_converts_kib_to_mb(monkeypatch):
     )
 
     assert peak_ram() == "151MB"
+
+
+# Um processo que cria outro, e só o segundo ocupa a memória.
+GRANDCHILD = """
+import sys
+data = b"x" * (120 * 1024 * 1024)
+print("pronto", flush=True)
+sys.stdin.read()
+"""
+CHILD = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {GRANDCHILD!r}])"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="a leitura usa o /proc do Linux")
+def test_peak_ram_adds_up_every_descendant_during_the_execution(monkeypatch):
+    import resource
+    from types import SimpleNamespace
+
+    # Sem o pico do próprio pytest, sobra só a RAM somada.
+    monkeypatch.setattr(resource, "getrusage", lambda who: SimpleNamespace(ru_maxrss=0))
+    monkeypatch.setattr(monitoring, "RAM_INTERVAL", 0.01)
+
+    def peak():
+        return int(peak_ram().removesuffix("MB"))
+
+    def wait_for_peak(minimum):
+        deadline = time.monotonic() + 10
+        while peak() < minimum:
+            assert time.monotonic() < deadline, f"o pico ficou em {peak()} MB"
+            time.sleep(0.01)
+
+    with log_execution("process"):
+        wait_for_peak(1)
+        alone = peak()
+        with subprocess.Popen(
+            [sys.executable, "-c", CHILD],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as child:
+            assert child.stdout.readline() == b"pronto\n"
+            wait_for_peak(alone + 110)
+            child.stdin.close()
+        # É o pico: continua valendo depois que os processos terminam.
+        assert peak() >= alone + 110
+
+    # Uma execução não herda o pico da anterior.
+    assert peak() == 0
 
 
 @pytest.mark.parametrize("platform", ["win32", "darwin"])
