@@ -4,7 +4,7 @@
 [![uv](https://img.shields.io/badge/uv-Astral-6E56CF?style=flat-square&logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
 [![Polars](https://img.shields.io/badge/Polars-2.2+-CD792C?style=flat-square&logo=polars&logoColor=white)](https://pola.rs/)
 [![PostgreSQL 18](https://img.shields.io/badge/PostgreSQL-18-4169E1?style=flat-square&logo=postgresql&logoColor=white)](#banco-de-dados-local)
-[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](#banco-de-dados-local)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](#com-docker)
 [![pytest](https://img.shields.io/badge/Tests-pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white)](#testes)
 
 Pipeline de engenharia de dados meteorológicos para as estações automáticas do **INMET**. Processa séries históricas anuais em lote com leitura sob demanda, padronização de esquemas entre perfis históricos, rastreabilidade por arquivo, persistência em Parquet e carga idempotente no **PostgreSQL**.
@@ -84,7 +84,9 @@ Requer só **[Docker](https://docs.docker.com/get-started/get-docker/)** com Com
 - **Primeira execução:** constrói a imagem, o que exige internet. Depois, a imagem só é refeita quando o código muda.
 - **Arquivos:** `data/`, `logs/` e `reports/` ficam na pasta do projeto, fora do contêiner. O [painel](#painel-de-monitoramento) fica em `reports/pipeline.html`.
 - **Banco:** continua no ar depois da execução, em `127.0.0.1` e na porta do `.env`. Se a 5432 já estiver em uso, mude `POSTGRES_PORT`. `docker compose stop` para o banco sem apagar os dados.
-- **Repetir** o comando não baixa de novo nem duplica linhas.
+- **Repetir** o comando não baixa de novo nem duplica linhas. Para renovar o ano corrente, apague antes `data/raw/inmet/<ano>/` e `data/processed/observations/<ano>/`.
+- **Horário** dos logs e do painel: o de São Paulo. Para mudar, defina `TZ` no `.env`, como `TZ=America/Manaus`.
+- **Sistemas:** testado em Linux (WSL 2, x86-64). Em macOS e Windows, com o Docker Desktop, ainda não foi testado.
 
 ### Com Python
 
@@ -188,7 +190,7 @@ Para rodar tudo sem contêiner, com o `.env` criado, um script segue a ordem: ba
 
 ### Painel de monitoramento
 
-Lê os logs e gera uma página com o andamento do pipeline, sem usar o banco nem a internet:
+O pipeline completo, em contêiner ou com o `run_pipeline.sh`, já gera o painel no fim. Com Python, também dá para gerá-lo a qualquer momento: o comando só lê os logs, sem usar o banco nem a internet.
 
 ```bash
 uv run --locked python -m inmet_weather_pipeline.dashboard
