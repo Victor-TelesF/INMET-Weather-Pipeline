@@ -3,9 +3,15 @@
 [![Python 3.14](https://img.shields.io/badge/Python-3.14-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![uv](https://img.shields.io/badge/uv-Astral-6E56CF?style=flat-square&logo=astral&logoColor=white)](https://docs.astral.sh/uv/)
 [![Polars](https://img.shields.io/badge/Polars-2.2+-CD792C?style=flat-square&logo=polars&logoColor=white)](https://pola.rs/)
+[![PostgreSQL 18](https://img.shields.io/badge/PostgreSQL-18-4169E1?style=flat-square&logo=postgresql&logoColor=white)](#banco-de-dados-local)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](#banco-de-dados-local)
 [![pytest](https://img.shields.io/badge/Tests-pytest-0A9EDC?style=flat-square&logo=pytest&logoColor=white)](#testes)
 
 Pipeline de engenharia de dados meteorológicos para as estações automáticas do **INMET**. Processa séries históricas anuais em lote com leitura sob demanda, padronização de esquemas entre perfis históricos, rastreabilidade por arquivo, persistência em Parquet e carga idempotente no **PostgreSQL**.
+
+| Período | Observações horárias | Estações | Arquivos CSV | Execução completa |
+| :---: | :---: | :---: | :---: | :---: |
+| 2000 a nov/2026 | 90 milhões | 704 | 10.683 | 41 min, sem o download |
 
 ## Documentação
 
