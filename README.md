@@ -211,6 +211,7 @@ Abra `reports/pipeline.html` no navegador:
 
 A página mostra:
 
+- **Pipeline completo:** tempo total, CPU, núcleos em uso e pico de RAM da última execução do `run_pipeline.sh` ou do contêiner, com o valor de cada etapa. Não inclui o PostgreSQL.
 - **Processamento:** anos prontos, linhas por segundo, rejeitados, avisos, tempo por ano e etapa e valores anulados e suspeitos.
 - **Carga:** anos e linhas carregados e tempo de cada ano.
 - **Últimas execuções** de todos os comandos, com a situação, a duração e o erro, se houver.
@@ -236,12 +237,12 @@ Ao fim de um lote completo, cada etapa registra um resumo `INFO`, e `process_yea
 
 ```text
 Execução iniciada | comando=process | anos=1
-Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=5.9s | cpu=5.9s
-Transformação concluída | arquivos=446 | tempo=18.9s | cpu=19.0s
-Qualidade concluída | arquivos=446 | anulados=14088 | suspeitos=92 | gust_below_wind=20 | gust_isolated_peak=5 | min_above_max=4 | radiation_scale=14088 | temp_outlier=63 | tempo=11.4s | cpu=11.6s
-Gravação concluída | arquivos=446 | linhas=3844440 | tempo=2.1s | cpu=2.2s
-Ano processado | ano=2010 | arquivos=446 | tempo=5.6s | cpu=42.3s | uso_cpu=756% | pico_ram=110MB
-Execução concluída | comando=process | anos=1 | tempo=5.6s | cpu=42.3s | pico_ram=110MB
+Extração concluída | ano=2010 | arquivos=446 | aceitos=446 | rejeitados=0 | duplicatas=0 | linhas=3844440 | tempo=6.1s | cpu=6.1s
+Transformação concluída | arquivos=446 | tempo=19.5s | cpu=19.4s
+Qualidade concluída | arquivos=446 | anulados=14088 | suspeitos=92 | gust_below_wind=20 | gust_isolated_peak=5 | min_above_max=4 | radiation_scale=14088 | temp_outlier=63 | tempo=11.5s | cpu=11.7s
+Gravação concluída | arquivos=446 | linhas=3844440 | tempo=2.2s | cpu=2.2s
+Ano processado | ano=2010 | arquivos=446 | tempo=5.7s | cpu=43.2s | uso_cpu=760% | pico_ram=634MB
+Execução concluída | comando=process | anos=1 | tempo=5.7s | cpu=43.2s | pico_ram=634MB
 ```
 
 | Campo | Significado |
@@ -250,7 +251,7 @@ Execução concluída | comando=process | anos=1 | tempo=5.6s | cpu=42.3s | pico
 | `cpu` | Tempo de processador somado de todas as threads e processos; pode passar do `tempo`. No Windows, o do ano e o da execução não incluem os processos filhos. |
 | `uso_cpu` | `cpu / tempo`. 100% equivale a um núcleo. |
 | `anulados`, `suspeitos` | Registros da quarentena e dos suspeitos, seguidos da contagem por regra. |
-| `pico_ram` | Maior uso de RAM do processo principal desde o início dele, sem os processos filhos. Só no Linux (inclui WSL). |
+| `pico_ram` | Maior uso de RAM desde o início da execução, somando o processo principal e os filhos, lido duas vezes por segundo. Não inclui o PostgreSQL. Só no Linux (inclui WSL). Até 02/01/2027, os logs traziam só o processo principal. |
 
 A carga registra um resumo por ano, com o tempo total:
 
@@ -309,6 +310,7 @@ uv run --locked pytest -q
 - `tests/dashboard/`: leitura dos logs (execuções, anos, desfechos e arquivos rotacionados), números e texto da página e comando.
 - `tests/test_process.py`: processamento de um ano, do CSV ao Parquet, resumo do ano e linha de comando.
 - `tests/test_monitoring.py` e `tests/test_logging_config.py`: início, fim, erro e Ctrl+C de uma execução, CPU e pico de RAM, e arquivo de log de cada comando.
+- `tests/test_run_pipeline.py`: ordem das etapas do `run_pipeline.sh`, código da execução e parada na primeira falha, com um `python` falso.
 
 Os testes da carga sobem um PostgreSQL 18 descartável, com porta aleatória e dados em memória, e o apagam ao fim. A primeira execução baixa a imagem `postgres:18`, se ela ainda não existir na máquina. Eles não usam o `.env` nem o banco do `compose.yaml`. Sem Docker, os que precisam do banco são pulados e aparecem como `skipped`.
 

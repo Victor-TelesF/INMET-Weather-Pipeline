@@ -13,7 +13,22 @@ O resultado fica em `reports/pipeline.html`. O pipeline completo, em contêiner 
 gera a página no fim.
 
 As imagens abaixo são da execução de 02/01/2027, com os 27 anos, 8 processos e 8 conexões, em um Ryzen 7 5700X com
-WSL 2. A da qualidade é do dia anterior, com os mesmos dados e os mesmos números.
+WSL 2. A da qualidade é do dia anterior, com os mesmos dados e os mesmos números. Nelas, o pico de RAM
+ainda é só o do processo principal.
+
+## Pipeline completo
+
+O primeiro quadro junta as etapas da última execução do `run_pipeline.sh` ou do contêiner. Comandos
+executados sozinhos não entram.
+
+- **Tempo total:** do início da primeira etapa ao fim da última. Não inclui subir o banco nem gerar o
+  painel.
+- **Núcleos em uso:** tempo de CPU dividido pelo tempo real. Com 8 processos, o processamento chega perto
+  de 8.
+- **Pico de RAM:** soma todos os processos da etapa. O total é o da etapa mais pesada, porque elas rodam
+  uma depois da outra.
+- **PostgreSQL:** fica fora da conta, porque roda no Docker. Por isso a carga parece usar pouca CPU: a maior
+  parte do trabalho dela é do banco.
 
 ## Processamento
 
