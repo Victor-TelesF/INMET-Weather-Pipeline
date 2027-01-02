@@ -50,9 +50,43 @@ flowchart LR
 | **2c. Transform — Parquet** | Implementada | Gravação atômica (`ParquetWriter`) de observações por arquivo e, por ano, de metadados, quarentena e suspeitos em `data/processed/`, com resumo de execução no log. |
 | **3. Modelagem SQL** | Implementada | Tabelas do esquema `core` (`stations`, `source_files`, `observations`, `quarantine`, `suspects`) com restrições, criadas por migrações versionadas (`migrate.py`). |
 | **4. Load** | Implementada | Carga transacional e idempotente de `data/processed/` para as tabelas `core` (`PostgresLoader`), via `psycopg 3` e `COPY`, com uma transação por arquivo e resumo de execução no log. |
-| **5. Integração e Observabilidade** | Implementada | Um script roda o pipeline inteiro (`run_pipeline.sh`), com o PostgreSQL local no Docker Compose. Tempo, CPU, RAM e desfecho de cada execução vão para o log, e um painel em HTML mostra tudo no navegador (`dashboard/`). |
+| **5. Integração e Observabilidade** | Implementada | Um comando roda o pipeline inteiro, em contêiner (`docker compose run`) ou com Python (`run_pipeline.sh`), com o PostgreSQL local no Docker Compose. Tempo, CPU, RAM e desfecho de cada execução vão para o log, e um painel em HTML mostra tudo no navegador (`dashboard/`). |
 
 ## Início rápido
+
+Há duas formas de rodar: [com Docker](#com-docker), que faz tudo com um comando, ou [com Python](#com-python), para desenvolver ou rodar cada etapa separada.
+
+### Com Docker
+
+Requer só **[Docker](https://docs.docker.com/get-started/get-docker/)** com Compose. Não precisa de Python instalado.
+
+1. Baixe o projeto e crie o `.env`. Troque a senha nele antes de continuar:
+
+   ```bash
+   git clone https://github.com/Victor-TelesF/INMET-Weather-Pipeline.git
+   cd INMET-Weather-Pipeline
+   cp .env.example .env
+   ```
+
+2. Rode o pipeline, do download à carga, para os anos que quiser:
+
+   ```bash
+   docker compose run --rm pipeline 2024
+   ```
+
+3. Consulte o banco (usuário e banco do `.env.example`):
+
+   ```bash
+   docker compose exec postgres psql -U inmet -d inmet_weather -c "SELECT count(*) FROM core.observations"
+   ```
+
+- **Sem informar anos**, roda tudo desde 2000. Reserve cerca de 25 GB em disco, entre CSVs, Parquets e banco.
+- **Primeira execução:** constrói a imagem, o que exige internet. Depois, a imagem só é refeita quando o código muda.
+- **Arquivos:** `data/`, `logs/` e `reports/` ficam na pasta do projeto, fora do contêiner. O [painel](#painel-de-monitoramento) fica em `reports/pipeline.html`.
+- **Banco:** continua no ar depois da execução, em `127.0.0.1` e na porta do `.env`. Se a 5432 já estiver em uso, mude `POSTGRES_PORT`. `docker compose stop` para o banco sem apagar os dados.
+- **Repetir** o comando não baixa de novo nem duplica linhas.
+
+### Com Python
 
 Requer **Python 3.14** e **[uv](https://docs.astral.sh/uv/)**. O banco, necessário só para a carga, requer também **Docker** com Compose.
 
@@ -141,7 +175,7 @@ Baixar e processar não exige banco. Para criar o PostgreSQL e as tabelas `core`
 
 ### Pipeline completo
 
-Com o `.env` criado, um script roda tudo em ordem: banco, migrações, download, processamento e carga.
+Para rodar tudo sem contêiner, com o `.env` criado, um script segue a ordem: banco, migrações, download, processamento e carga.
 
 ```bash
 ./run_pipeline.sh 2005 2024
@@ -271,7 +305,7 @@ Ainda sem testes próprios: `migrate.py` e `PostgresConfig`, usados só de forma
 
 ## Escopo
 
-- **Escopo operacional:** execução local via `uv`, com Docker Compose apenas para o PostgreSQL. Análises exploratórias, modelos de ML e painéis sobre os dados meteorológicos ficam em projetos consumidores externos; o painel daqui mostra só a execução do pipeline.
+- **Escopo operacional:** execução local, em contêiner ou via `uv`, com o PostgreSQL no Docker Compose. Análises exploratórias, modelos de ML e painéis sobre os dados meteorológicos ficam em projetos consumidores externos; o painel daqui mostra só a execução do pipeline.
 - **Fora desta versão:** views de análise, execução agendada e CI. A lista completa e os problemas conhecidos dos dados estão em [Limitações](docs/limitations.md).
 
 ## Estrutura do projeto
@@ -304,7 +338,9 @@ inmet_weather_pipeline/
 ├── tests/                        # Suíte pytest espelhando src/
 ├── main.py                       # Baixa os anos que faltam e processa todos
 ├── run_pipeline.sh               # Roda tudo em ordem, do banco à carga, com o tempo de cada etapa e o painel
-├── compose.yaml                  # PostgreSQL local
+├── compose.yaml                  # PostgreSQL local e pipeline em contêiner
+├── Dockerfile                    # Imagem do pipeline
+├── docker/entrypoint.sh          # Entrada do contêiner: ajusta o dono das pastas e chama run_pipeline.sh
 ├── .env.example                  # Modelo das variáveis do banco
 ├── pyproject.toml
 └── uv.lock

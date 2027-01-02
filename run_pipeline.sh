@@ -5,11 +5,19 @@
 #
 # Uso: ./run_pipeline.sh [ano ...]
 # Sem anos, baixa os que faltam e processa e carrega todos.
+#
+# A imagem do Docker usa este mesmo script com PIPELINE_IN_CONTAINER=1: lá, o
+# Compose já subiu o banco e passou as variáveis do .env.
 
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 years=("$@")
+in_container=${PIPELINE_IN_CONTAINER:-}
+python=(uv run --locked --env-file .env python)
+if [[ -n $in_container ]]; then
+    python=(python)
+fi
 summary=()
 current_step=""
 step_start=0
@@ -41,17 +49,21 @@ show_summary() {
 }
 
 run_module() {
-    uv run --locked --env-file .env python -m "inmet_weather_pipeline.$1" "${@:2}"
+    "${python[@]}" -m "inmet_weather_pipeline.$1" "${@:2}"
 }
 
 # Um erro no painel só gera um aviso: não muda o resultado do pipeline.
 finish() {
     show_summary
     printf '\n=== Painel ===\n'
-    run_module dashboard || echo "O painel não foi gerado." >&2
+    if ! run_module dashboard; then
+        echo "O painel não foi gerado." >&2
+    elif [[ -n $in_container ]]; then
+        echo "No seu computador, ele está em reports/pipeline.html, na pasta do projeto."
+    fi
 }
 
-if [[ ! -f .env ]]; then
+if [[ -z $in_container && ! -f .env ]]; then
     echo "Falta o .env: copie o .env.example e troque a senha." >&2
     exit 1
 fi
@@ -59,7 +71,9 @@ fi
 trap finish EXIT
 
 # O banco vem primeiro: um erro nele aparece logo, e não depois do processamento.
-run_step "Banco" docker compose up -d --wait
+if [[ -z $in_container ]]; then
+    run_step "Banco" docker compose up -d --wait
+fi
 run_step "Migrações" run_module migrate
 run_step "Download" run_module download "${years[@]}"
 run_step "Processamento" run_module process "${years[@]}"

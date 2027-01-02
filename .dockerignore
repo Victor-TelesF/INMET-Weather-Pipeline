@@ -1,0 +1,10 @@
+# Só entra na imagem o que está liberado aqui. Dados, logs e .env ficam de fora.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!run_pipeline.sh
+!docker/entrypoint.sh
+!reference/
+!src/
+**/__pycache__/

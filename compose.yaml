@@ -1,5 +1,8 @@
-# PostgreSQL local do pipeline. Usuário, senha, banco e porta vêm do .env
-# (modelo em .env.example).
+# PostgreSQL local e pipeline em contêiner. Usuário, senha, banco e porta vêm do
+# .env (modelo em .env.example).
+#
+# Só o banco:        docker compose up -d --wait
+# Pipeline completo: docker compose run --rm pipeline [ano ...]
 
 services:
   postgres:
@@ -23,6 +26,34 @@ services:
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  pipeline:
+    build: .
+    image: inmet-weather-pipeline
+    # Confere a imagem a cada execução, para nunca rodar código antigo. Sem
+    # mudanças, o cache resolve em poucos segundos.
+    pull_policy: build
+    # Com o profile, `docker compose up` continua subindo só o banco.
+    profiles: ["pipeline"]
+    # Repassa o Ctrl+C ao pipeline.
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Na rede do Compose, o banco atende pelo nome do serviço, sempre na 5432.
+      # POSTGRES_PORT do .env vale só para o acesso pelo computador.
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:?defina no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina no .env}
+      POSTGRES_DB: ${POSTGRES_DB:?defina no .env}
+      # Horário dos logs e do painel.
+      TZ: ${TZ:-America/Sao_Paulo}
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./reports:/app/reports
 
 volumes:
   # `docker compose down` mantém os dados; `docker compose down -v` os apaga.

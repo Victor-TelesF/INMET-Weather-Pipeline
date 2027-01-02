@@ -9,7 +9,8 @@ qualidade encontrou. Ele é uma página HTML gerada dos logs:
 uv run --locked python -m inmet_weather_pipeline.dashboard
 ```
 
-O resultado fica em `reports/pipeline.html`. O `run_pipeline.sh` também gera a página no fim.
+O resultado fica em `reports/pipeline.html`. O pipeline completo, em contêiner ou com o `run_pipeline.sh`, também
+gera a página no fim.
 
 As imagens abaixo são da execução de 01/01/2027, com os 27 anos, em um Ryzen 7 5700X com WSL 2.
 

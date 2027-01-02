@@ -1,0 +1,3 @@
+# No Windows, o git trocaria o fim de linha, e os scripts falhariam no contêiner.
+*.sh text eol=lf
+Dockerfile text eol=lf

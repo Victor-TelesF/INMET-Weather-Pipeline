@@ -65,7 +65,8 @@ O pipeline trata os erros que dá para provar. Estes ficaram em `observations`:
 Ficaram como evolução possível, e não como parte do que está pronto:
 
 - views de análise, como resumo diário e medições já juntadas com a estação;
-- coleta e execução agendadas, com o pipeline em contêiner;
+- coleta e execução agendadas;
+- imagem publicada em um registro: hoje cada máquina constrói a sua;
 - integração contínua (CI);
 - métricas de execução gravadas no banco, painel ao vivo e alertas;
 - testes próprios de `migrate.py` e `PostgresConfig`.
