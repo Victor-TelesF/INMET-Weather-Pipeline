@@ -1,7 +1,20 @@
-"""Locais de dados e de logs do projeto e conexão com o PostgreSQL."""
+"""Locais de dados e de logs, limite de paralelismo e conexão com o PostgreSQL."""
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+# Acima disso o ganho medido é pequeno, e cada processo a mais gasta RAM.
+MAX_DEFAULT_WORKERS = 8
+
+
+def default_workers() -> int:
+    """Informa quantos arquivos tratar ao mesmo tempo nesta máquina.
+
+    É um por núcleo lógico que o processo pode usar, até ``MAX_DEFAULT_WORKERS``.
+    Se o sistema não informar os núcleos, é 1.
+    """
+    return min(MAX_DEFAULT_WORKERS, os.process_cpu_count() or 1)
 
 
 @dataclass(frozen=True)

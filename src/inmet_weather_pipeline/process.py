@@ -28,7 +28,7 @@ from time import perf_counter, process_time
 
 import polars as pl
 
-from inmet_weather_pipeline.config import DataPaths
+from inmet_weather_pipeline.config import DataPaths, default_workers
 from inmet_weather_pipeline.extract.discovery import find_csv_paths
 from inmet_weather_pipeline.extract.extractor import ExtractStats, InmetExtractor
 from inmet_weather_pipeline.logging_config import configure_logging
@@ -54,7 +54,7 @@ from inmet_weather_pipeline.transform.transformer import (
 logger = logging.getLogger(__name__)
 
 # Processos por padrão e arquivos entregues a um processo de cada vez.
-DEFAULT_WORKERS = 8
+DEFAULT_WORKERS = default_workers()
 BATCH_SIZE = 10
 
 
