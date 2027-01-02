@@ -18,6 +18,9 @@ python=(uv run --locked --env-file .env python)
 if [[ -n $in_container ]]; then
     python=(python)
 fi
+# As etapas gravam este código no log, para o painel juntá-las no mesmo pipeline.
+export PIPELINE_RUN_ID
+PIPELINE_RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
 summary=()
 current_step=""
 step_start=0

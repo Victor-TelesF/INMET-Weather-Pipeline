@@ -125,6 +125,23 @@ def test_ctrl_c_is_a_warning_without_traceback(records, wall, cpu):
     assert (logged["tempo"], logged["cpu"]) == ("4.0s", "6.0s")
 
 
+def test_start_has_the_pipeline_id_only_when_the_script_defines_it(
+    records, monkeypatch,
+):
+    monkeypatch.setenv(monitoring.PIPELINE_ID_VARIABLE, "20270102-090000-7")
+    with log_execution("load", years=1):
+        pass
+    monkeypatch.delenv(monitoring.PIPELINE_ID_VARIABLE)
+    with log_execution("load", years=1):
+        pass
+
+    first, _, second, _ = records()
+    assert fields(first) == {
+        "comando": "load", "anos": "1", "pipeline": "20270102-090000-7",
+    }
+    assert fields(second) == {"comando": "load", "anos": "1"}
+
+
 # --- peak_ram ----------------------------------------------------------------
 
 

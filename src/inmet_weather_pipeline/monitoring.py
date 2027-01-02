@@ -12,6 +12,9 @@ from time import perf_counter, process_time
 
 logger = logging.getLogger(__name__)
 
+# Identifica as etapas de uma mesma execução do ``run_pipeline.sh``, que a define.
+PIPELINE_ID_VARIABLE = "PIPELINE_RUN_ID"
+
 # Intervalo entre as leituras de RAM, em segundos.
 RAM_INTERVAL = 0.5
 
@@ -110,6 +113,7 @@ def log_execution(command: str, years: int | None = None) -> Iterator[None]:
     O desfecho é INFO se tudo terminou, WARNING se o usuário interrompeu
     (Ctrl+C) e ERROR, com o traceback, se uma exceção escapou. As exceções
     são sempre relançadas. Se o processo for morto, só o início fica no log.
+    O início traz ``pipeline`` quando o ``run_pipeline.sh`` chamou o comando.
 
     Args:
         command: Nome do comando, como ``"process"``.
@@ -130,7 +134,13 @@ def _logged_execution(command: str, years: int | None) -> Iterator[None]:
         cpu = process_time() + children_cpu() - cpu_start
         return f"tempo={elapsed:.1f}s | cpu={cpu:.1f}s | pico_ram={peak_ram()}"
 
-    logger.info("Execução iniciada | comando=%s%s", command, years_field)
+    pipeline_id = os.environ.get(PIPELINE_ID_VARIABLE)
+    logger.info(
+        "Execução iniciada | comando=%s%s%s",
+        command,
+        years_field,
+        f" | pipeline={pipeline_id}" if pipeline_id else "",
+    )
     try:
         yield
     except KeyboardInterrupt:
