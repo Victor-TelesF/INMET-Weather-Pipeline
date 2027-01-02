@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Executa o pipeline inteiro, do download à carga no PostgreSQL, e mostra o
-# tempo de cada etapa. Para na primeira falha.
+# tempo de cada etapa. Para na primeira falha. No fim, mesmo com falha, gera o
+# painel de monitoramento em reports/pipeline.html.
 #
 # Uso: ./run_pipeline.sh [ano ...]
 # Sem anos, baixa os que faltam e processa e carrega todos.
@@ -43,12 +44,19 @@ run_module() {
     uv run --locked --env-file .env python -m "inmet_weather_pipeline.$1" "${@:2}"
 }
 
+# Um erro no painel só gera um aviso: não muda o resultado do pipeline.
+finish() {
+    show_summary
+    printf '\n=== Painel ===\n'
+    run_module dashboard || echo "O painel não foi gerado." >&2
+}
+
 if [[ ! -f .env ]]; then
     echo "Falta o .env: copie o .env.example e troque a senha." >&2
     exit 1
 fi
 
-trap show_summary EXIT
+trap finish EXIT
 
 # O banco vem primeiro: um erro nele aparece logo, e não depois do processamento.
 run_step "Banco" docker compose up -d --wait

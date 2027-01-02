@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitoramento do pipeline INMET</title>
+<style>
+/* Cores: as quatro --s são as séries dos gráficos, na ordem da legenda. */
+:root {
+  color-scheme: light dark;
+  --page: #f6f6f5; --card: #ffffff; --text: #191919; --soft: #666666; --line: #e7e7e7;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #111111; --card: #191919; --text: #efefef; --soft: #9c9c9c; --line: #303030;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05;
+  }
+}
+body { margin: 0; background: var(--page); color: var(--text);
+  font: 15px/1.5 system-ui, "Segoe UI", sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 20px; margin-top: 20px; }
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 19px; margin: 0; }
+h3 { font-size: 16px; margin: 28px 0 4px; }
+h1, h2, h3, b { font-weight: 600; }
+.note { color: var(--soft); font-size: 14px; margin: 2px 0 10px; }
+.tiles { display: block; }
+.tile { display: inline-block; min-width: 118px; margin: 8px 24px 0 0; }
+.tile span { display: block; color: var(--soft); font-size: 13px; }
+.tile b { font-size: 20px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--soft); font-size: 13px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+i.s1 { background: var(--s1); } i.s2 { background: var(--s2); }
+i.s3 { background: var(--s3); } i.s4 { background: var(--s4); }
+svg { display: block; width: 100%; height: auto; }
+svg text { fill: var(--soft); font-size: 11px; }
+.grid { stroke: var(--line); }
+rect.s1 { fill: var(--s1); } rect.s2 { fill: var(--s2); }
+rect.s3 { fill: var(--s3); } rect.s4 { fill: var(--s4); }
+.hit { fill: transparent; }
+.year:hover .hit { fill: var(--line); opacity: .5; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line);
+  white-space: nowrap; font-variant-numeric: tabular-nums; }
+th { color: var(--soft); font-weight: 400; }
+td:last-child { white-space: normal; }
+details { margin-top: 20px; }
+summary { cursor: pointer; }
+#tip { position: fixed; display: none; pointer-events: none; white-space: pre-line;
+  background: var(--card); border: 1px solid var(--soft); border-radius: 8px;
+  padding: 8px 10px; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Monitoramento do pipeline INMET</h1>
+<p class="note">Lido dos logs em $generated_at. Para atualizar, gere a página de novo.</p>
+
+<section>
+<h2>Processamento</h2>
+$processing
+</section>
+
+<section>
+<h2>Carga no PostgreSQL</h2>
+$loading
+</section>
+
+<section>
+<h2>Últimas execuções</h2>
+$runs
+</section>
+</main>
+
+<div id="tip"></div>
+<script>
+// Mostra os valores do ano quando o mouse passa sobre a coluna.
+const tip = document.getElementById("tip");
+for (const year of document.querySelectorAll(".year")) {
+  year.addEventListener("mousemove", (event) => {
+    tip.textContent = year.dataset.tip;
+    tip.style.display = "block";
+    const right = event.clientX + 16 + tip.offsetWidth > innerWidth;
+    tip.style.left = (right ? event.clientX - 16 - tip.offsetWidth : event.clientX + 16) + "px";
+    tip.style.top = Math.min(event.clientY + 12, innerHeight - tip.offsetHeight - 8) + "px";
+  });
+  year.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+}
+</script>
+</body>
+</html>

@@ -12,6 +12,9 @@ data/**
 !data/**/
 !data/**/.gitkeep
 
+# Painel de monitoramento, gerado dos logs
+reports/
+
 # Jupyter e caches
 .ipynb_checkpoints/
 .jupyter/
